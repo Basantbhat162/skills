@@ -1,0 +1,5 @@
+interface:
+  display_name: "User Panel Review"
+  short_description: "Everyday users test your product and show where they quit"
+policy:
+  allow_implicit_invocation: false

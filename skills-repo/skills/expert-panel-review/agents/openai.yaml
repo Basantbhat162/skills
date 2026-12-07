@@ -1,0 +1,5 @@
+interface:
+  display_name: "Expert Panel Review"
+  short_description: "Senior experts test your product and rank the fixes"
+policy:
+  allow_implicit_invocation: false
