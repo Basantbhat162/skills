@@ -28,9 +28,11 @@ const CANDIDATES = max => {
     const navigates = c.tagName === "A" && href && !href.startsWith("#") && !/^javascript:/i.test(href);
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(c.tagName) && !/^(checkbox|radio|button|submit|reset|image)$/i.test(c.type || "");
     const submits = (c.tagName === "BUTTON" && (c.type || "submit") === "submit" && c.form) || (c.tagName === "INPUT" && /submit|image/.test(c.type));
+    // tabindex="0" alone makes a box reachable by keyboard (a scrollable table, a region); it is not a promise that a tap does something
+    const readOnly = c.matches("[tabindex='0']") && !c.matches("a[href], button, input, select, textarea, summary, label, [role=button], [role=link], [role=tab], [role=checkbox], [role=radio], [role=switch], [role=menuitem], [onclick]");
     c.setAttribute("data-um", out.length);
     const selected = ["aria-selected", "aria-pressed", "aria-checked"].some(a => c.getAttribute(a) === "true") || (c.getAttribute("aria-current") || "false") !== "false";
-    out.push({ i: out.length, path: __um.path(c), label: __um.label(c), text: __um.txt(c), tappable: !navigates && !typing && !submits, kind: navigates ? "link" : typing ? "field" : submits ? "submit" : "control",
+    out.push({ i: out.length, path: __um.path(c), label: __um.label(c), text: __um.txt(c), tappable: !navigates && !typing && !submits && !readOnly, kind: navigates ? "link" : typing ? "field" : submits ? "submit" : "control",
       selected, keyboardOut: c.getAttribute("tabindex") === "-1" });
   }
   return out;

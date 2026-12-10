@@ -1,6 +1,6 @@
 ---
 name: find-function
-description: Find broken behaviour on a web page by using it like a person at phone, tablet and computer sizes. Covers buttons that do nothing, controls hidden under something, keyboard focus that lands out of sight, menus or search screens left open, and forms that fail without saying why. Each finding is reproduced twice with a screenshot. Find-only: never submits, never fixes. Use when asked to check a page or local HTML demo for dead buttons, broken flows, form errors or keyboard problems.
+description: Find broken behaviour on a web page by using it like a person at phone, tablet and computer sizes. Covers buttons that do nothing, controls hidden under something, keyboard focus that lands out of sight, menus or search screens left open, and forms that fail without saying why. Each finding is reproduced twice with a screenshot. Find-only, never submits or fixes. Use when asked to check a page or local HTML demo for dead buttons, broken flows, form errors or keyboard problems.
 ---
 
 # Find Function

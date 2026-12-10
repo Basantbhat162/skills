@@ -89,6 +89,9 @@
     const cx = cv.getContext("2d"); cx.fillStyle = "#c33"; cx.fillRect(0, 0, 200, 100); cx.fillStyle = "#fff"; cx.fillRect(80, 30, 40, 40);
     document.getElementById("bug-stretched-img").src = cv.toDataURL("image/png");
   </script>
+  <div id="ok-scroll-table" tabindex="0" role="region" aria-label="Bonus table" style="overflow-x:auto;max-width:100%;margin:12px 0;border:1px solid #ccc">
+    <table style="width:100%;border-collapse:collapse"><tr><th>Pack</th><th>Bonus</th></tr><tr><td>100</td><td>+55</td></tr></table>
+  </div>
   <div id="ok-padded-chip" style="width:40px;padding:6px 16px;overflow:hidden;box-sizing:border-box;white-space:nowrap;font-size:12px;background:#335;color:#fff">PSP</div>
   <div id="bug-clip-text">This label is far too long for its fixed-width box and gets cut off</div>
   <div id="bug-wide-box">A box with min-width 520px: wider than a phone screen.</div>
