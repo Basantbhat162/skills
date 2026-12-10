@@ -1,0 +1,5 @@
+interface:
+  display_name: "UI Measure"
+  short_description: "Measure a page in a real browser: overlap, sticky bars, dead taps, focus"
+policy:
+  allow_implicit_invocation: true

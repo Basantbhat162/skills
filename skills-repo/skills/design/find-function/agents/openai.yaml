@@ -1,0 +1,5 @@
+interface:
+  display_name: "Find Function"
+  short_description: "Find dead buttons, covered controls, hidden focus and silent form errors"
+policy:
+  allow_implicit_invocation: true

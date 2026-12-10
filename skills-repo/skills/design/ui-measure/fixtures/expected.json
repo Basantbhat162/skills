@@ -1,0 +1,21 @@
+{
+  "about": "What selftest.mjs expects on planted-bugs.html. Each 'find' entry must be reported in its lane. Any other proven finding is a false alarm and fails the test, unless 'alsoAllowed' explains it as a side effect of a planted bug.",
+  "find": [
+    { "check": "sticky-under-header", "id": "bug-panel", "lane": "proven" },
+    { "check": "hidden-under-bar", "id": "bug-bottombar", "lane": "proven" },
+    { "check": "bars-overlap", "id": "bug-bottombar", "lane": "proven" },
+    { "check": "text-clipped", "id": "bug-clip-text", "lane": "proven" },
+    { "check": "element-off-viewport", "id": "bug-wide-box", "lane": "proven" },
+    { "check": "control-spills-card", "id": "bug-spill-btn", "lane": "proven" },
+    { "check": "control-covered", "id": "bug-coupon-btn", "lane": "proven" },
+    { "check": "tap-does-nothing", "id": "bug-load-more", "lane": "proven" },
+    { "check": "layer-left-open", "id": "bug-search-layer", "lane": "proven" },
+    { "check": "image-distorted", "id": "bug-stretched-img", "lane": "proven" },
+    { "check": "edge-mismatch", "id": "bug-short-box", "lane": "your-call" }
+  ],
+  "alsoAllowed": [
+    { "check": "page-overflow-x", "why": "the planted wide box makes the page scroll sideways" },
+    { "check": "page-wider-than-screen", "why": "the planted wide box makes a phone zoom out" },
+    { "check": "focus-hidden", "detailHas": "bug-bottombar", "why": "the planted bottom bar also hides controls that Tab scrolls to the bottom edge" }
+  ]
+}

@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ui-measure self-test: planted bugs and decoys</title>
+<!--
+  Every element with an id starting "bug-" is a planted bug the scripts must find.
+  Every element with an id starting "ok-" is a decoy that looks suspicious but is fine: reporting it is a false alarm.
+  expected.json lists both. Run: node ../scripts/selftest.mjs
+-->
+<style>
+  html { scroll-behavior: smooth; }
+  body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: #111; background: #fff; }
+  header { position: sticky; top: 0; z-index: 50; height: 64px; background: #fff; border-bottom: 1px solid #ddd; display: flex; align-items: center; gap: 12px; padding: 0 16px; }
+  header strong { white-space: nowrap; }
+  #bug-search-layer { position: fixed; top: 64px; left: 0; right: 0; bottom: 0; background: #fff; z-index: 45; display: none; padding: 16px; }
+  body.searching #bug-search-layer { display: block; }
+  #search { flex: 1; min-width: 0; max-width: 320px; padding: 8px; border: 1px solid #bbb; border-radius: 8px; font: inherit; }
+  main { max-width: 960px; margin: 0 auto; padding: 16px; }
+  .col > * { margin: 0 0 12px; }
+  .box { background: #eef; border: 1px solid #ccd; padding: 12px; border-radius: 8px; }
+  #bug-short-box { max-width: 70%; }
+  #ok-centred-box { max-width: 60%; margin-left: auto; margin-right: auto; }
+  .layout { display: flex; gap: 16px; align-items: flex-start; margin: 24px 0; }
+  .layout > .content { flex: 1; min-width: 0; }
+  #bug-panel { position: sticky; top: 16px; flex: 0 0 160px; background: #ffe; border: 1px solid #cc9; padding: 12px; border-radius: 8px; }
+  #ok-tall-panel { position: sticky; top: 0; flex: 0 0 160px; height: 200vh; background: #efe; border: 1px solid #9c9; padding: 12px; box-sizing: border-box; }
+  #bug-clip-text { width: 160px; white-space: nowrap; overflow: hidden; border: 1px dashed #999; }
+  #bug-wide-box { min-width: 520px; background: #fdd; padding: 8px; }
+  .card { border: 1px solid #ccc; border-radius: 8px; padding: 12px; width: 240px; max-width: 100%; box-sizing: border-box; margin: 12px 0; }
+  #bug-spill-btn { width: 120%; display: inline-block; }
+  button { font: inherit; padding: 10px 14px; border-radius: 8px; border: 1px solid #888; background: #f4f4f4; }
+  .coupon { position: relative; display: inline-block; }
+  .coupon .cover { position: absolute; inset: 0; z-index: 2; }
+  #bug-bottombar { position: fixed; left: 0; right: 0; bottom: 0; height: 72px; background: #222; color: #fff; display: flex; align-items: center; justify-content: center; z-index: 60; }
+  #bug-to-top { position: fixed; right: 16px; bottom: 20px; width: 44px; height: 44px; border-radius: 50%; background: #06f; color: #fff; z-index: 70; border: 0; padding: 0; }
+  footer { padding: 16px 16px 4px; border-top: 1px solid #ddd; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  .choice { display: flex; gap: 8px; align-items: center; padding: 16px; border: 1px solid #ccc; border-radius: 8px; cursor: pointer; width: 240px; max-width: 100%; box-sizing: border-box; }
+  #ok-fit-img { width: 120px; height: 120px; object-fit: contain; background: #eee; display: block; }
+  .stack { padding: 0; margin: 0; }
+  .stack li { border: 1px solid #ccc; margin-bottom: -1px; padding: 8px; list-style: none; }
+  .filler { color: #444; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Planted shop</strong>
+  <input id="search" type="search" placeholder="Search" aria-label="Search">
+  <a id="ok-next-link" href="other-page.html">Next page</a>
+</header>
+<div id="bug-search-layer" role="dialog" aria-label="Search results">Search results appear here.</div>
+
+<main>
+  <h1>Self-test page</h1>
+  <p class="filler">This page hides one example of each bug the scripts look for, next to look-alikes that are fine.</p>
+
+  <section class="col">
+    <div class="box">Full-width box one: the right edge every box in this column should share.</div>
+    <div class="box" id="bug-short-box">Short box: a max-width leaves its right edge short of its siblings.</div>
+    <div class="box">Full-width box two.</div>
+    <div class="box" id="ok-centred-box">A narrower box centred on purpose.</div>
+  </section>
+
+  <div role="tablist" style="display:flex;gap:8px;margin:12px 0">
+    <button role="tab" id="ok-selected-tab" aria-selected="true" type="button">Overview</button>
+    <button role="tab" aria-selected="false" type="button" onclick="this.setAttribute('aria-selected','true');this.previousElementSibling.setAttribute('aria-selected','false')">Specs</button>
+  </div>
+  <div style="position:relative;width:240px;max-width:100%;margin:12px 0">
+    <label for="ok-float-input" id="ok-float-label" style="position:absolute;left:12px;top:12px;color:#666">Email address</label>
+    <input id="ok-float-input" type="email" style="position:relative;z-index:1;background:transparent;width:100%;box-sizing:border-box;padding:12px;font:inherit;border:1px solid #888;border-radius:8px">
+  </div>
+  <a href="#ok-kbd-only" id="ok-kbd-only" style="position:relative;display:inline-block;padding:8px;pointer-events:none;opacity:1">Keyboard-only shortcut</a>
+  <div style="display:flex;gap:12px;align-items:center;margin:12px 0">
+    <div id="ok-spinner" style="width:20px;height:20px;background:#06f"></div>
+    <button id="ok-pause" type="button">Pause animation</button>
+  </div>
+  <script>
+    const spin = document.getElementById("ok-spinner").animate([{ transform: "rotate(0)" }, { transform: "rotate(360deg)" }], { duration: 2000, iterations: Infinity });
+    document.getElementById("ok-pause").onclick = () => spin.playState === "running" ? spin.pause() : spin.play();   // no change to the HTML at all
+  </script>
+  <div style="display:flex;gap:12px;margin:12px 0">
+    <img id="bug-stretched-img" alt="Product photo" width="120" height="120">
+    <img id="ok-svg-img" alt="Logo" width="120" height="120" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='100'%3E%3Crect width='200' height='100' fill='%2306f'/%3E%3C/svg%3E">
+  </div>
+  <script>
+    const cv = document.createElement("canvas"); cv.width = 200; cv.height = 100;   // a 2:1 photo squeezed into a square
+    const cx = cv.getContext("2d"); cx.fillStyle = "#c33"; cx.fillRect(0, 0, 200, 100); cx.fillStyle = "#fff"; cx.fillRect(80, 30, 40, 40);
+    document.getElementById("bug-stretched-img").src = cv.toDataURL("image/png");
+  </script>
+  <div id="ok-padded-chip" style="width:40px;padding:6px 16px;overflow:hidden;box-sizing:border-box;white-space:nowrap;font-size:12px;background:#335;color:#fff">PSP</div>
+  <div id="bug-clip-text">This label is far too long for its fixed-width box and gets cut off</div>
+  <div id="bug-wide-box">A box with min-width 520px: wider than a phone screen.</div>
+
+  <div class="card">
+    <p>Card with a button that sticks out of it.</p>
+    <button id="bug-spill-btn" type="button" onclick="this.textContent = 'Added'">Add to cart</button>
+  </div>
+
+  <div class="card" style="display:flex;justify-content:space-between;align-items:center">
+    <span>Menu row whose icon button's invisible box pokes 5px out, while the icon stays inside</span>
+    <button id="ok-ghost-btn" type="button" aria-label="Open menu" aria-expanded="false" onclick="this.setAttribute('aria-expanded', this.getAttribute('aria-expanded') !== 'true')" style="background:none;border:0;padding:10px;margin-right:-18px;flex:none">&#9776;</button>
+  </div>
+
+  <div class="card">
+    <a id="ok-tip-link" href="#guide" style="display:inline-flex;position:relative">Buying guide<span style="position:absolute;left:260px;top:0;white-space:nowrap;visibility:hidden">A hidden tooltip, far to the right</span></a>
+  </div>
+
+  <div class="card">
+    <p>Coupon</p>
+    <span class="coupon"><button id="bug-coupon-btn" type="button" onclick="this.textContent = 'Applied'">Apply coupon</button><span class="cover"></span></span>
+  </div>
+
+  <p>
+    <button id="bug-load-more" type="button">Load more</button>
+    <button id="ok-toggle" type="button" onclick="this.textContent = this.textContent === 'Show more' ? 'Show less' : 'Show more'">Show more</button>
+    <button id="ok-subscribe" type="button" onclick="fetch('https://example.invalid/subscribe', { method: 'POST', body: 'x' }).catch(() => {})">Subscribe</button>
+  </p>
+
+  <details id="ok-details"><summary>Delivery questions</summary><p>Answers here.</p></details>
+
+  <label class="choice" id="ok-choice"><input type="radio" name="pack" id="ok-radio"> Pack A (the whole card is the tap target)</label>
+  <p>Rated 5 <span class="sr-only" id="ok-sr">out of 5 stars, screen-reader text</span></p>
+  <img id="ok-fit-img" alt="Wide picture shown whole" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='150'%3E%3Crect width='300' height='150' fill='%2399c'/%3E%3C/svg%3E">
+  <ul class="stack" id="ok-stack"><li>Bordered row one</li><li>Bordered row two</li><li>Bordered row three</li></ul>
+
+  <div style="position:relative" id="ok-ghost-title"><h2 style="margin:0">Grow faster</h2><h2 aria-hidden="true" style="position:absolute;top:0;left:2px;margin:0;color:rgba(0,0,255,.4)">Grow faster</h2></div>
+  <div style="position:relative;margin:16px 0" id="ok-drawer-demo"><p style="margin:0">Card number 4242 4242 4242 4242</p><p style="margin:0">Name on card</p>
+    <div style="position:absolute;top:8px;left:24px;right:0;background:#fff;border:1px solid #ccc;padding:4px">Drawer over the fields, on purpose</div></div>
+
+  <form onsubmit="return false" style="margin:16px 0">
+    <label for="email">Email</label> <input id="email" type="email" required>
+    <button id="ok-submit" type="submit">Join</button>
+  </form>
+
+  <div class="layout">
+    <aside id="bug-panel"><strong>Order summary</strong><br>Sticks 16px from the top, under a 64px header.</aside>
+    <div class="content">
+      <p class="filler">Long content so the summary panel has room to stick while you scroll.</p>
+      <p class="filler" style="height:1400px">…</p>
+    </div>
+  </div>
+
+  <div class="layout">
+    <aside id="ok-tall-panel">A panel taller than the window: sliding under the header is expected.</aside>
+    <div class="content"><p class="filler" style="height:1800px">More long content.</p></div>
+  </div>
+</main>
+
+<footer>
+  <p>Shop footer</p>
+  <p id="bug-last-line">Last line of the page: it stays under the bottom bar because the page has no room for the bar.</p>
+</footer>
+
+<nav id="bug-bottombar">Bottom bar</nav>
+<button id="bug-to-top" type="button" aria-label="Back to top" onclick="window.scrollTo({ top: 0 })">↑</button>
+
+<script>
+  const s = document.getElementById("search");
+  s.addEventListener("focus", () => document.body.classList.add("searching"));          // opens the layer
+  document.addEventListener("keydown", e => { if (e.key === "Escape") document.body.classList.remove("searching"); });
+  // the bug: nothing closes the layer when focus moves on
+</script>
+</body>
+</html>

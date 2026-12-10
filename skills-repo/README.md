@@ -1,10 +1,11 @@
-# Panel Review Skills
+# Panel Review and Design Check Skills
 
-Put a panel of 20+ distinct people in front of your product: senior experts, everyday users, or red teamers. One agent plays every one of them, each files a report, and you get back one verified, ranked fix list.
+Two sets of open-source [Agent Skills](https://agentskills.io) for Claude Code, Codex, ChatGPT, and any agent that loads `SKILL.md` files:
 
-Open-source [Agent Skills](https://agentskills.io) for Claude Code, Codex, ChatGPT, and any agent that loads `SKILL.md` files.
+- **Panel reviews:** put a panel of 20+ distinct people in front of your product: senior experts, everyday users, or red teamers. One agent plays every one of them, each files a report, and you get back one verified, ranked fix list.
+- **Design check:** open your page in a real browser at phone, tablet and computer sizes, use it like a person, and get back only the UI problems that were proven twice, each with a screenshot. Find-only: it never edits your code. [Jump to it](#design-check-find-only).
 
-## The skills
+## The panel skills
 
 | Skill | The panel | Run it |
 |---|---|---|
@@ -79,11 +80,63 @@ The security panel adds rules of engagement: your own project only, test account
 - Without code or a live URL, a panel can only review your description, and it labels its findings that way.
 - Past about 20 well-chosen panelists, extra people mostly add votes, not new findings.
 
+## Design check (find-only)
+
+You type one command; it measures your page in a real browser, looks at the screenshots, tries every problem again on a fresh page, and reports only what survives.
+
+| Skill | What it does |
+|---|---|
+| [`ask-design`](skills/design/ask-design/SKILL.md) | The command you type. Plans the check, runs the passes below, and writes one plain-language report. |
+| [`find-position`](skills/design/find-position/SKILL.md) | Overlap, cut-off text, sideways scroll, sticky headers and bars covering content, edges out of line. |
+| [`find-function`](skills/design/find-function/SKILL.md) | Buttons that do nothing, controls hidden under something, keyboard focus out of sight, menus or search screens left open, forms that fail without saying why. |
+| [`disprove`](skills/design/disprove/SKILL.md) | Tries to prove every finding wrong before it is reported: fresh-page re-check, fresh look at the screenshot, a list of known look-alikes. |
+| [`ui-measure`](skills/design/ui-measure/SKILL.md) | The measuring scripts the others use (Node + Playwright, with your installed Chrome or Edge). |
+
+Install all five together:
+
+```bash
+npx skills add Basantbhat162/skills --skill ask-design --skill find-position --skill find-function --skill disprove --skill ui-measure
+```
+
+The first run checks for Node 18+, Playwright and a browser, and prints the one install line it needs (`npm install --prefix ~/.cache/ui-measure playwright-core`). Then:
+
+```text
+/ask-design https://example.com
+/ask-design ./demo/index.html   The sticky buy bar covers the cards on my phone. Live: https://example.com/product
+```
+
+You get `design-review/<date>-<page>/REPORT.md`:
+- **real problems**, each with who meets it, how to see it yourself, the numbers and a screenshot;
+- **your call:** measured facts that may be taste;
+- **checked and working;**
+- **thrown out**, with reasons;
+- **not tested.**
+
+**Safety:**
+- the checks only look: every request other than a GET is blocked, so nothing is submitted, bought or sent;
+- the page is kept from navigating away;
+- nothing is written outside `design-review/`.
+
+**How it is tested:**
+- `node skills/design/ui-measure/scripts/selftest.mjs` runs the scripts on a page with 11 planted bugs and 24 look-alikes that are fine. It passes only if all 11 bugs are found and no look-alike lands among the proven problems.
+- On a real shop page, about 450 warnings from raw layout tools held 4 real problems. This pack found those 4 with no false alarms after its re-checks.
+
+**Honest limits:**
+- This version checks layout and function only. Hover states, consistency of spacing and type, AI-looking design and motion are planned, not included.
+- It measures in Chromium. Safari and real devices can differ.
+- Known false alarm: on some big animated card layouts, the "button sticks out of its card" check reports cards far outside their section. The `disprove` step's screenshot check is there to throw these out.
+- It needs an agent that can run commands on your computer, such as Claude Code or the Codex CLI. Chat-only apps can't open the browser.
+- It was tested on Windows with Chrome. The scripts are plain Node and should run the same on macOS and Linux, but they haven't been run there yet.
+- Pages behind a login are mostly out of reach.
+- A full run takes about 10 to 40 minutes, depending on page size.
+
 ## Layout
 
 ```text
-skills/<name>/SKILL.md            instructions, with name + description frontmatter
-skills/<name>/agents/openai.yaml  Codex display name, and manual-only invocation
+skills/<name>/SKILL.md                    instructions, with name + description frontmatter
+skills/<name>/agents/openai.yaml          Codex display name, and whether it can start on its own
+skills/design/<name>/                     the design check skills (installed as plain skill folders)
+skills/design/ui-measure/scripts/         measuring scripts; fixtures/ holds the self-test page
 ```
 
 ## Credits
@@ -91,6 +144,7 @@ skills/<name>/agents/openai.yaml  Codex display name, and manual-only invocation
 Built on ideas from skills I admire:
 [`total-review`](https://github.com/davidondrej/skills/tree/main/skills/total-review) and [`larp-detector`](https://github.com/davidondrej/skills/tree/main/skills/larp-detector) by David Ondrej,
 [`interrogate`](https://github.com/cursor/plugins/tree/main/pstack/skills/interrogate) and [`swarm`](https://github.com/cursor/plugins/tree/main/pstack/skills/swarm) from pstack,
+`ui-audit` by [pushbuild](https://github.com/pushbuild/design-review) (its `uiaudit.js` check is vendored, MIT, with changes marked), [`snug`](https://github.com/creynir/snug) for its false-alarm filters,
 and the skill-writing guidance in [`writing-for-agents`](https://github.com/mattpocock/skills/tree/main/skills/productivity/writing-for-agents) by Matt Pocock and [`effective-agent-skills`](https://github.com/davidondrej/skills/tree/main/skills/effective-agent-skills) by David Ondrej.
 
 ## License
