@@ -53,6 +53,18 @@ Write the verdict, the reason, and the evidence (a screenshot path, numbers, or 
 - Overlaps of 1–2px from `margin: -1px` used to merge borders.
 - A box narrower on purpose: centred, with a set width, or a text column with a reading width. It is only a problem when it *almost* lines up.
 
+**Centring, lines and rows**
+- Cards that all start at the top on purpose, with a button pinned to the bottom: not off centre.
+- A ribbon or badge pinned to a card's corner: it is not part of the content being centred.
+- A last card that spans the whole row on purpose, or a set of chips or tags that wraps with one left over: not an orphan.
+- An icon next to lowercase words, or next to a number in a different font: the capital-letter middle may not be what the eye uses. Look at the screenshot zoomed in.
+- A pill-shaped button inside a pill-shaped field: its radius is half its height, which already matches.
+- A square, full-width bar holding a rounded button: there is no outer radius to match.
+- A long sentence or headline that wraps: only short labels should stay on one line.
+- A sticky panel that scrolls inside itself (`overflow: auto` with a set height): every part of it can be reached.
+- A jump target with `scroll-margin-top`, or a header that hides when you scroll down: the heading ends up in view.
+- A load jump inside a slot that keeps its size (a reserved box for a late image or price): only content outside the slot moving counts.
+
 **Timing**
 - Smooth scrolling still moving when something was measured.
 - Images still loading, which look like empty gaps.

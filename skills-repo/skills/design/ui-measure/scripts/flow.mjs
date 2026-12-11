@@ -3,7 +3,7 @@
 // at several sizes. After every step it records where focus is, whether it sits under a bar, which messages show,
 // and a screenshot. Nothing is submitted: requests other than GET are blocked.
 // Usage: node flow.mjs <url-or-file> --steps flow.json --out <dir> [--devices iphone,tablet,laptop] [--hide sel]
-// flow.json: {"name": "pay with no ID", "steps": [{"tap": "text=Weekly Pass"}, {"tap": "role=button[name=/^pay/i]"},
+// flow.json: {"name": "pay with no ID", "steps": [{"tap": "text=Basic plan"}, {"tap": "role=button[name=/^pay/i]"},
 //             {"expect": "css=#user_id", "focused": true, "visible": true, "label": "the ID box gets focus and shows"}]}
 import fs from "node:fs";
 import path from "node:path";

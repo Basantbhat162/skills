@@ -1,13 +1,19 @@
 #!/usr/bin/env node
-// Layout sweep: open the page fresh at each width and measure it. Every "proven" finding is then measured again
-// on another fresh page; only what shows up twice is marked reproduced.
-// Usage: node layout.mjs <url-or-file> --out <dir> [--widths 360,768,1366] [--state steps.json] [--hide ".dev-only"] [--no-shots]
+// Layout sweep: open the page fresh at each width (and window height) and measure it. Every "proven" finding is then
+// measured again on another fresh page; only what shows up twice is marked reproduced.
+// Usage: node layout.mjs <url-or-file> --out <dir> [--widths 360,768,1366x657] [--state a.json,b.json] [--hide ".dev-only"]
+//        [--breakpoints | --no-breakpoints] [--no-shots]
+// Without --widths it tests every common phone, tablet and computer width, short laptop windows, and the edges of the
+// page's own breakpoints (999 and 1000 for a 1000px breakpoint).
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { HERE, LAYOUT_WIDTHS, args, list, targetUrl, outDir, save, launch, openPage, widthDevice, proofShot, group, readSteps } from "./lib.mjs";
+import { pathToFileURL, fileURLToPath } from "node:url";
+import { HERE, LAYOUT_WIDTHS, args, list, targetUrl, outDir, save, launch, openPage, widthDevice, sizeDevice, proofShot, group, readStates } from "./lib.mjs";
 
 const AUDIT = fs.readFileSync(path.join(HERE, "vendor", "uiaudit.js"), "utf8");
+const POSITION = fs.readFileSync(path.join(HERE, "position.js"), "utf8");
+// checks whose details differ per width by a number: one finding per kind of element, with each width's numbers kept
+const BY_ELEMENT = new Set(["card-off-centre", "row-extra-line", "grid-orphan", "icon-off-centre", "button-inset", "label-wraps", "placeholder-cut", "dividers-misaligned", "sticky-taller-than-window", "jump-lands-under-bar"]);
 const LANE = {
   "page-overflow-x": "proven", "element-off-viewport": "proven", "text-clipped": "proven", "text-clipped-vertically": "your-call",   // excerpts and "read more" boxes cut text on purpose
   "text-overlap": "proven", "text-spills-box": "proven", "control-spills-card": "proven", "image-distorted": "proven",
@@ -112,6 +118,84 @@ const STICKY_UNDER = () => {
   return out;
 };
 
+// A sticky or fixed part taller than the window: while it is stuck, its bottom is cut off (a side card whose Pay button
+// sits below a short laptop window). Parts that scroll inside themselves are fine. Proven when a control is cut off.
+const STICKY_TALL = () => {
+  const out = [], H = innerHeight;
+  const cands = [...document.querySelectorAll("body *")].filter(e => { const s = getComputedStyle(e); return ((s.position === "sticky" && s.top !== "auto") || s.position === "fixed") && __um.visible(e, s); });
+  const scrolls = x => /auto|scroll/.test(getComputedStyle(x).overflowY) && x.scrollHeight > x.clientHeight + 1;
+  for (const e of cands.filter(e => !cands.some(o => o !== e && o.contains(e)))) {
+    const s = getComputedStyle(e);
+    if (__um.isNotice(e)) continue;
+    if (scrolls(e) || [...e.querySelectorAll("*")].some(x => scrolls(x) && x.getBoundingClientRect().height >= e.getBoundingClientRect().height * 0.5)) continue;
+    let r;
+    if (s.position === "sticky") {
+      __um.jump(0);
+      const topPx = parseFloat(s.top), r0 = e.getBoundingClientRect(), natural = r0.top + scrollY;
+      const par = e.parentElement, ps = getComputedStyle(par), pr = par.getBoundingClientRect();
+      const end = pr.bottom + scrollY - parseFloat(ps.paddingBottom) - parseFloat(ps.borderBottomWidth) - r0.height - topPx, start = natural - topPx;
+      if (end - start < 8) continue;   // it never actually sticks
+      __um.jump((start + end) / 2);
+      if (!__um.stuck(e)) continue;
+      r = e.getBoundingClientRect();
+    } else { __um.jump(0); r = e.getBoundingClientRect(); }
+    if (r.bottom <= H + 1 || r.top >= H || r.right <= 0 || r.left >= innerWidth) continue;
+    const isCtrl = x => /^(A|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(x.tagName) || x.getAttribute("role") === "button";
+    const lost = [...e.querySelectorAll("*")].filter(x => __um.visible(x) && x.getBoundingClientRect().bottom > H + 1 && (isCtrl(x) || [...x.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())));
+    if (!lost.length) continue;   // only empty space or decoration is cut
+    const ctrls = lost.filter(isCtrl);
+    out.push({ check: "sticky-taller-than-window", lane: ctrls.length ? "proven" : "your-call", path: __um.path(e), label: __um.label(e), text: __um.txt(e).slice(0, 50), scrollY: Math.round(scrollY),
+      detail: `${s.position === "fixed" ? "fixed in place" : "while it is stuck"}, it is ${Math.round(r.height)}px tall but only ${Math.round(H - r.top)}px of the ${H}px window is left below its top: the bottom ${Math.round(r.bottom - H)}px is cut off${ctrls.length ? `, with ${ctrls.slice(0, 3).map(x => `"${(__um.txt(x) || x.tagName.toLowerCase()).slice(0, 25)}"`).join(", ")}` : ""}${s.position === "sticky" ? ", until its section ends" : ""}`,
+      nums: { height: Math.round(r.height), window: H, top: Math.round(r.top), cutPx: Math.round(r.bottom - H) } });
+  }
+  __um.jump(0);
+  return out;
+};
+
+// In-page links ("46 reviews", "See delivery times"): tap each the way a person would, then see whether the first line
+// of what it jumps to lands under a sticky header.
+const LINKS = () => {
+  const seen = new Set(), out = [];
+  for (const a of document.querySelectorAll('a[href^="#"]')) {
+    const raw = a.getAttribute("href").slice(1); if (!raw || raw === "top" || seen.has(raw)) continue;
+    let id; try { id = decodeURIComponent(raw); } catch { continue; }
+    const t = document.getElementById(id) || document.getElementsByName(id)[0];
+    if (!t || t === document.body || t.contains(a) || !__um.visible(a) || !__um.visible(t)) continue;
+    seen.add(raw); out.push({ link: __um.path(a), id, text: __um.txt(a).slice(0, 40) });
+  }
+  return out.slice(0, 8);
+};
+const JUMP = async ({ link, id, text }) => {
+  const a = document.querySelector(link); if (!a) return null;
+  a.scrollIntoView({ block: "center", behavior: "instant" });
+  await new Promise(r => setTimeout(r, 120));
+  a.click();   // the link's own behaviour: the browser's jump, or the page's script
+  await new Promise(r => setTimeout(r, 150)); await __um.waitScroll(); await new Promise(r => setTimeout(r, 250)); await __um.waitScroll();
+  const t = document.getElementById(id) || document.getElementsByName(id)[0];
+  if (!t || !__um.visible(t)) return null;
+  // the first thing a person looks for there: the first line of words, or a picture
+  let q = null, words = "";
+  const rg = document.createRange(), tw = document.createTreeWalker(t, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let n = tw.nextNode(); n && !q; n = tw.nextNode()) {
+    if (n.nodeType === 3) { if (!n.textContent.trim() || !n.parentElement || !__um.visible(n.parentElement)) continue; rg.selectNodeContents(n); const r = [...rg.getClientRects()].find(x => x.width > 0.5 && x.height > 0.5); if (r) { q = r; words = n.textContent.trim().replace(/\s+/g, " "); } }
+    else if (/^(IMG|svg|VIDEO|PICTURE)$/.test(n.tagName) && __um.visible(n)) { const r = n.getBoundingClientRect(); if (r.height > 8) { q = r; words = n.alt || "a picture"; } }
+  }
+  if (!q) { const tr = t.getBoundingClientRect(); q = tr; words = __um.txt(t); }
+  if (q.bottom <= 0 || q.top >= innerHeight) return null;   // the link did not bring it into view: not a jump to judge
+  const heads = __um.bars().filter(b => !b.contains(t) && !t.contains(b) && !__um.isNotice(b)).map(b => [b, b.getBoundingClientRect()])
+    .filter(([, r]) => r.top <= 2 && r.bottom < innerHeight * 0.5 && r.width >= innerWidth * 0.5);
+  for (const [hd, hr] of heads) {
+    const over = hr.bottom - q.top;
+    if (over < Math.max(4, q.height * 0.3) || q.right <= hr.left || q.left >= hr.right) continue;
+    const x = Math.min(Math.max(q.left + Math.min(q.width, 40) / 2, hr.left + 1), hr.right - 1), hit = document.elementFromPoint(x, Math.max(q.top + 2, 1));
+    if (!hit || !hd.contains(hit)) continue;
+    return { check: "jump-lands-under-bar", path: __um.path(t), label: __um.label(t), text: words.slice(0, 50), scrollY: Math.round(scrollY),
+      detail: `the link "${text}" jumps to ${__um.label(t)}, but its first line ("${words.slice(0, 30)}") lands ${Math.round(Math.min(over, q.height))}px under ${__um.label(hd)}, which is ${Math.round(hr.bottom)}px tall${over >= q.height ? ": completely hidden" : ""}`,
+      nums: { headerBottom: Math.round(hr.bottom), lineTop: Math.round(q.top), hiddenPx: Math.round(Math.min(over, q.height)) } };
+  }
+  return null;
+};
+
 // In a stacked column, a box that stops short of the shared right edge while its siblings reach it
 // (a filter row 620px wide above 720px of cards). Only boxes with a visible edge (background, border, shadow) count.
 const EDGE_MISMATCH = () => {
@@ -177,7 +261,9 @@ export async function layoutAt(browser, url, dev, opts = {}) {
     await page.evaluate(() => __um.jump(0));
     for (const f of keep) if (!gone.has(`${f.check}|${f.path}`))
       raw.push({ check: f.check, lane: LANE[f.check] || "your-call", path: f.path, label: f.sel, detail: f.detail, source: "pushbuild" });
-    for (const fn of [PAGE_ENDS, BAR_CLASH, STICKY_UNDER, EDGE_MISMATCH, NOTICES]) for (const f of await page.evaluate(fn)) raw.push({ lane: "proven", ...f, source: "ui-measure" });
+    for (const fn of [PAGE_ENDS, BAR_CLASH, STICKY_UNDER, STICKY_TALL, EDGE_MISMATCH, NOTICES]) for (const f of await page.evaluate(fn)) raw.push({ lane: "proven", ...f, source: "ui-measure" });
+    await page.evaluate(() => __um.jump(0));
+    for (const f of (await page.evaluate(POSITION)).findings) raw.push({ ...f, source: "ui-measure" });
     if (opts.shotsDir) {
       await page.evaluate(() => __um.jump(0));
       await page.screenshot({ path: path.join(opts.shotsDir, `${dev.name}-top.png`) });
@@ -196,6 +282,13 @@ export async function layoutAt(browser, url, dev, opts = {}) {
         const f = raw.find(x => `${x.check}|${x.path}` === key);
         if (f) await proofShot(page, file, f.path, f.scrollY);
       }
+    }
+    // last, because a tap can change the page: in-page links that land under a sticky header
+    if (!opts.noJumps) for (const j of await page.evaluate(LINKS).catch(() => [])) {
+      const f = await page.evaluate(JUMP, j).catch(() => null); if (!f) continue;
+      raw.push({ lane: "proven", ...f, source: "ui-measure" });
+      const want = opts.proveKeys?.find(([k]) => k === `${f.check}|${f.path}`);
+      if (want) await proofShot(page, want[1], f.path, f.scrollY);
     }
   } finally { await ctx.close(); }
   return { raw: raw.map(f => ({ ...f, where: dev.name, key: `${f.check}|${f.path}` })), log };
@@ -225,46 +318,100 @@ function assetFindings(logs, pageUrl) {
   return out;
 }
 
+// ---------- the page's own breakpoints ----------
+// Read the widths in its @media rules (also from stylesheets the page cannot read itself: a file on disk, or one GET),
+// and test each side of the most used ones, where layouts change and break.
+async function breakpoints(browser, url, hide) {
+  const { ctx, page } = await openPage(browser, url, widthDevice(1366), { hide });
+  const conds = [];
+  try {
+    const got = await page.evaluate(() => {
+      const conds = [], hrefs = [];
+      const walk = rules => { for (const r of rules) {
+        if (r.media?.mediaText) conds.push(r.media.mediaText);
+        if (r.styleSheet) { try { walk(r.styleSheet.cssRules); } catch { if (r.styleSheet.href) hrefs.push(r.styleSheet.href); } }
+        if (r.cssRules) { try { walk(r.cssRules); } catch {} }
+      } };
+      for (const sh of document.styleSheets) { if (sh.media?.mediaText) conds.push(sh.media.mediaText); try { walk(sh.cssRules); } catch { if (sh.href) hrefs.push(sh.href); } }
+      return { conds, hrefs: [...new Set(hrefs)] };
+    });
+    conds.push(...got.conds);
+    for (const h of got.hrefs.slice(0, 25)) {
+      let text = null;
+      if (h.startsWith("file:")) { try { text = fs.readFileSync(fileURLToPath(h), "utf8"); } catch {} }
+      else if (/^https?:/.test(h)) { const res = await page.request.get(h, { timeout: 8000 }).catch(() => null); if (res?.ok()) text = await res.text().catch(() => null); await res?.dispose().catch(() => {}); }
+      if (text) for (const m of text.matchAll(/@media([^{;]+)\{/g)) conds.push(m[1]);
+    }
+  } finally { await ctx.close(); }
+  const uses = new Map(), edge = new Map();
+  const note = (b, pair) => { if (b < 320 || b > 1920) return; uses.set(b, (uses.get(b) || 0) + 1); edge.set(b, pair); };
+  const toPx = (v, u) => +v * (u === "px" ? 1 : 16);
+  for (const c of conds) {
+    for (const m of c.matchAll(/(min|max)-width\s*:\s*([\d.]+)(px|em|rem)/g)) { const v = toPx(m[2], m[3]); if (m[1] === "min") { const b = Math.ceil(v); note(b, [b - 1, b]); } else { const b = Math.floor(v); note(b + 1, [b, b + 1]); } }
+    for (const m of c.matchAll(/width\s*(>=|>|<=|<)\s*([\d.]+)(px|em|rem)/g)) { const v = toPx(m[2], m[3]); const b = m[1] === ">=" || m[1] === "<" ? Math.ceil(v) : Math.floor(v) + 1; note(b, [b - 1, b]); }
+  }
+  const top = [...uses].sort((x, y) => y[1] - x[1]).slice(0, 5).map(([b]) => b).sort((x, y) => x - y);
+  return { found: top, widths: [...new Set(top.flatMap(b => edge.get(b)))].filter(w => w >= 320 && w <= 1920) };
+}
+
 // ---------- command line ----------
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const a = args();
   try {
     const url = targetUrl(a._[0]);
-    const out = outDir(a.out || "ui-measure-out", /^L\d+-w\d+\.png$/);
+    const out = outDir(a.out || "ui-measure-out", /^L\d+-.+\.png$/);
     const shotsDir = a["no-shots"] ? null : path.join(out, "shots"); if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
-    const widths = list(a.widths).map(Number).filter(Boolean);
-    const devs = (widths.length ? widths : LAYOUT_WIDTHS).map(widthDevice);
-    const opts = { hide: list(a.hide), state: readSteps(a.state), shotsDir, dark: !!a.dark };
+    const given = list(a.widths).filter(Boolean);
+    const hide = list(a.hide), states = readStates(a.state);
     const browser = await launch();
+    let sizes = given.length ? given : LAYOUT_WIDTHS;
+    if (a.breakpoints || (!given.length && !a["no-breakpoints"])) {
+      const bp = await breakpoints(browser, url, hide);
+      const extra = bp.widths.filter(w => !sizes.map(String).includes(String(w)));
+      if (bp.found.length) console.log(`the page's breakpoints: ${bp.found.join(", ")}px${extra.length ? `; adding widths ${extra.join(", ")}` : ""}`);
+      sizes = [...sizes, ...extra];
+    }
+    const devs = [...new Map(sizes.map(sizeDevice).map(d => [d.name, d])).values()].sort((x, y) => x.w - y.w || x.h - y.h);
+    // every state is measured at every size; a run is one size in one state
+    const runs = states.flatMap(st => devs.map(d => ({ dev: { ...d, name: d.name + (st.name ? "@" + st.name : "") }, state: st })));
+    const opts = { hide, shotsDir, dark: !!a.dark };
     const raw = [], logs = [];
-    for (const d of devs) {
-      const r = await layoutAt(browser, url, d, opts);
+    for (const run of runs) {
+      const r = await layoutAt(browser, url, run.dev, { ...opts, state: run.state.steps });
       raw.push(...r.raw); logs.push(r.log);
-      console.log(`${d.name}: ${r.raw.filter(f => f.lane === "proven").length} proven-candidates, ${r.raw.filter(f => f.lane === "your-call").length} your-call`);
+      console.log(`${run.dev.name}: ${r.raw.filter(f => f.lane === "proven").length} proven-candidates, ${r.raw.filter(f => f.lane === "your-call").length} your-call`);
     }
     // "your call" items repeat per element (every price label at 11px): one finding per kind of element and value
-    for (const f of raw) if (f.lane !== "proven") { f.key = `${f.check}|${String(f.label).replace(/:nth-(of-type|child)\(\d+\)/g, "")}|${f.check === "notice-covers-screen" ? "" : String(f.detail).replace(/ at \d+px wide/, "")}`; }
+    const plain = l => String(l).replace(/:nth-(of-type|child)\(\d+\)/g, "");
+    for (const f of raw) {
+      if (BY_ELEMENT.has(f.check)) f.key = `${f.check}|${f.lane === "proven" ? f.path : plain(f.label)}`;
+      else if (f.lane !== "proven") f.key = `${f.check}|${plain(f.label)}|${f.check === "notice-covers-screen" ? "" : String(f.detail).replace(/ at \d+px wide/, "")}`;
+    }
     const counted = new Map(); for (const f of raw) if (f.lane !== "proven") counted.set(f.key, (counted.get(f.key) || new Set()).add(f.path));
     const findings = group([...raw, ...assetFindings(logs, url)], "L");
     for (const f of findings) if (counted.has(f.key)) f.count = counted.get(f.key).size;
-    // measure every proven finding again on a fresh page, at the first width it showed up, and save a proof screenshot
-    const byWidth = new Map();
-    for (const f of findings) if (f.lane === "proven" && f.where !== "all") { const w = f.at[0]; if (!byWidth.has(w)) byWidth.set(w, []); byWidth.get(w).push(f); }
-    for (const [w, fs_] of byWidth) {
-      const d = devs.find(x => x.name === w);
-      const proveKeys = fs_.map(f => [f.key, path.join(out, "proof", `${f.id}-${w}.png`)]);
-      const again = await layoutAt(browser, url, d, { ...opts, shotsDir: null, proveKeys });
-      const keys = new Set(again.raw.map(f => f.key));
-      for (const f of fs_) { f.reproduced = keys.has(f.key); f.proof = f.reproduced ? path.join(out, "proof", `${f.id}-${w}.png`) : null; }
+    // measure every proven finding again on a fresh page, at the first size it showed up, and save a proof screenshot;
+    // the position checks of the "your call" lane get the same, for the first 12 of them, so each has a screenshot too
+    const byRun = new Map();
+    const want = [...findings.filter(f => f.lane === "proven" && f.where !== "all"), ...findings.filter(f => f.lane === "your-call" && BY_ELEMENT.has(f.check)).slice(0, 12)];
+    for (const f of want) { const w = f.at[0]; if (!byRun.has(w)) byRun.set(w, []); byRun.get(w).push(f); }
+    for (const [w, fs_] of byRun) {
+      const run = runs.find(x => x.dev.name === w);
+      const shot = f => path.join(out, "proof", `${f.id}-${w}.png`);
+      const again = await layoutAt(browser, url, run.dev, { ...opts, state: run.state.steps, shotsDir: null, proveKeys: fs_.map(f => [`${f.check}|${f.path}`, shot(f)]) });
+      for (const f of fs_) {
+        const same = again.raw.filter(x => x.check === f.check && (x.path === f.path || (f.lane !== "proven" && BY_ELEMENT.has(f.check) && plain(x.label) === plain(f.label))));
+        f.reproduced = same.length > 0; f.proof = same.some(x => x.path === f.path) ? shot(f) : null;
+      }
     }
     // a missing file counts as reproduced when more than one fresh page load asked for it
     for (const f of findings) if (f.where === "all" && f.lane === "proven" && f.url) f.reproduced = logs.filter(l => [...l.httpErrors, ...l.aborted].some(e => e.url === f.url)).length >= 2;
     await browser.close();
-    const report = { tool: "ui-measure/layout", url, when: new Date().toISOString(), browser: browser.__channel, widths: devs.map(d => d.w), state: opts.state, hidden: opts.hide, findings };
+    const report = { tool: "ui-measure/layout", url, when: new Date().toISOString(), browser: browser.__channel, sizes: devs.map(d => `${d.w}x${d.h}`), states: states.map(st => st.name || "as loaded"), hidden: hide, findings };
     save(path.join(out, "layout.json"), report);
     const p = findings.filter(f => f.lane === "proven");
     console.log(`\n${url}\nproven-candidates: ${p.length} (${p.filter(f => f.reproduced).length} reproduced on a fresh page)  your-call: ${findings.filter(f => f.lane === "your-call").length}  info: ${findings.filter(f => f.lane === "info").length}`);
-    for (const f of p.slice(0, 30)) console.log(`  ${f.id} ${f.reproduced ? "✓" : "✗"} ${f.check.padEnd(20)} ${f.label}\n       @ ${f.at.length === devs.length ? "all widths" : f.at.join(",")} — ${f.details[f.at[0]]}`);
+    for (const f of p.slice(0, 30)) console.log(`  ${f.id} ${f.reproduced ? "✓" : "✗"} ${f.check.padEnd(20)} ${f.label}\n       @ ${f.at.length === runs.length ? "all sizes" : f.at.join(",")} — ${f.details[f.at[0]]}`);
     console.log(`\nfull report: ${path.join(out, "layout.json")}`);
   } catch (e) { console.error(e.message); process.exit(e.code === "NO_PLAYWRIGHT" || e.code === "NO_BROWSER" ? 2 : 1); }
 }

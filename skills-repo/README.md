@@ -87,7 +87,7 @@ You type one command; it measures your page in a real browser, looks at the scre
 | Skill | What it does |
 |---|---|
 | [`ask-design`](skills/design/ask-design/SKILL.md) | The full check. Type `/ask-design`, or ask your agent for a design check. Plans the check, runs the passes below, re-checks earlier problems after a fix, and writes one plain-language report. |
-| [`find-position`](skills/design/find-position/SKILL.md) | Overlap, cut-off text, sideways scroll, sticky headers and bars covering content, edges out of line. |
+| [`find-position`](skills/design/find-position/SKILL.md) | Overlap, cut-off text, sideways scroll, sticky headers and bars covering content, cards and icons off centre, labels that wrap, rows and columns out of line, content that jumps while loading. Every common size from 320 to 1920 wide, and every state you list. |
 | [`find-function`](skills/design/find-function/SKILL.md) | Buttons that do nothing, controls hidden under something, keyboard focus out of sight, menus or search screens left open, forms that fail without saying why. |
 | [`disprove`](skills/design/disprove/SKILL.md) | Tries to prove every finding wrong before it is reported: fresh-page re-check, fresh look at the screenshot, a list of known look-alikes. |
 | [`ui-measure`](skills/design/ui-measure/SKILL.md) | The measuring scripts the others use (Node + Playwright, with your installed Chrome or Edge). |
@@ -119,8 +119,9 @@ You get `design-review/<date>-<page>/REPORT.md`:
 - nothing is written outside `design-review/`.
 
 **How it is tested:**
-- `node skills/design/ui-measure/scripts/selftest.mjs` runs the scripts on a page with 11 planted bugs and more than 25 look-alikes that are fine. It passes only if all 11 bugs are found and no look-alike lands among the proven problems.
+- `node skills/design/ui-measure/scripts/selftest.mjs` runs the scripts on a page with 24 planted bugs and 45 look-alikes that are fine. It passes only if all 24 bugs are found, no look-alike lands among the proven problems, and the 13 look-alikes built for the newest checks are not reported by those checks at all.
 - On a real shop page, about 450 warnings from raw layout tools held 4 real problems. This pack found those 4 with no false alarms after its re-checks.
+- The position checks were built from 26 real problems found by hand on a product page redesign, and run on public sites (Stripe, GitHub, Shopify, Linear) to keep their noise low.
 
 **Honest limits:**
 - This version checks layout and function only. Hover states, consistency of spacing and type, AI-looking design and motion are planned, not included.
@@ -128,7 +129,7 @@ You get `design-review/<date>-<page>/REPORT.md`:
 - It needs an agent that can run commands on your computer, such as Claude Code or the Codex CLI. Chat-only apps can't open the browser.
 - It was tested on Windows with Chrome. The scripts are plain Node and should run the same on macOS and Linux, but they haven't been run there yet.
 - Pages behind a login are mostly out of reach.
-- A full run takes about 10 to 40 minutes, depending on page size.
+- A full run takes about 15 to 45 minutes, depending on page size and how many states you list. The layout sweep alone is about 4 minutes per state.
 
 ## Layout
 

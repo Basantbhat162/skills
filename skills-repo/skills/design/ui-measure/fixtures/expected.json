@@ -1,21 +1,201 @@
 {
-  "about": "What selftest.mjs expects on planted-bugs.html. Each 'find' entry must be reported in its lane. Any other proven finding is a false alarm and fails the test, unless 'alsoAllowed' explains it as a side effect of a planted bug.",
+  "about": "What selftest.mjs expects on planted-bugs.html. Each 'find' entry must be reported in its lane. Any other proven finding is a false alarm and fails the test, unless 'alsoAllowed' explains it as a side effect of a planted bug. A 'quiet' entry is a look-alike that must not be reported by that check in any lane.",
   "find": [
-    { "check": "sticky-under-header", "id": "bug-panel", "lane": "proven" },
-    { "check": "hidden-under-bar", "id": "bug-bottombar", "lane": "proven" },
-    { "check": "bars-overlap", "id": "bug-bottombar", "lane": "proven" },
-    { "check": "text-clipped", "id": "bug-clip-text", "lane": "proven" },
-    { "check": "element-off-viewport", "id": "bug-wide-box", "lane": "proven" },
-    { "check": "control-spills-card", "id": "bug-spill-btn", "lane": "proven" },
-    { "check": "control-covered", "id": "bug-coupon-btn", "lane": "proven" },
-    { "check": "tap-does-nothing", "id": "bug-load-more", "lane": "proven" },
-    { "check": "layer-left-open", "id": "bug-search-layer", "lane": "proven" },
-    { "check": "image-distorted", "id": "bug-stretched-img", "lane": "proven" },
-    { "check": "edge-mismatch", "id": "bug-short-box", "lane": "your-call" }
+    {
+      "check": "sticky-under-header",
+      "id": "bug-panel",
+      "lane": "proven"
+    },
+    {
+      "check": "hidden-under-bar",
+      "id": "bug-bottombar",
+      "lane": "proven"
+    },
+    {
+      "check": "bars-overlap",
+      "id": "bug-bottombar",
+      "lane": "proven"
+    },
+    {
+      "check": "text-clipped",
+      "id": "bug-clip-text",
+      "lane": "proven"
+    },
+    {
+      "check": "element-off-viewport",
+      "id": "bug-wide-box",
+      "lane": "proven"
+    },
+    {
+      "check": "control-spills-card",
+      "id": "bug-spill-btn",
+      "lane": "proven"
+    },
+    {
+      "check": "control-covered",
+      "id": "bug-coupon-btn",
+      "lane": "proven"
+    },
+    {
+      "check": "tap-does-nothing",
+      "id": "bug-load-more",
+      "lane": "proven"
+    },
+    {
+      "check": "layer-left-open",
+      "id": "bug-search-layer",
+      "lane": "proven"
+    },
+    {
+      "check": "image-distorted",
+      "id": "bug-stretched-img",
+      "lane": "proven"
+    },
+    {
+      "check": "edge-mismatch",
+      "id": "bug-short-box",
+      "lane": "your-call"
+    },
+    {
+      "check": "card-off-centre",
+      "id": "bug-offcentre-card",
+      "lane": "your-call"
+    },
+    {
+      "check": "row-extra-line",
+      "id": "bug-extra-line",
+      "lane": "your-call"
+    },
+    {
+      "check": "grid-orphan",
+      "id": "bug-orphan",
+      "lane": "your-call"
+    },
+    {
+      "check": "icon-off-centre",
+      "id": "bug-icon-low",
+      "lane": "your-call"
+    },
+    {
+      "check": "icon-off-centre",
+      "id": "bug-list-icon",
+      "lane": "your-call",
+      "why": "a list icon sits at the top of its first line, about 5px above its middle"
+    },
+    {
+      "check": "button-inset",
+      "id": "bug-dock-btn",
+      "lane": "your-call"
+    },
+    {
+      "check": "button-inset",
+      "id": "bug-field-btn",
+      "lane": "your-call"
+    },
+    {
+      "check": "label-wraps",
+      "id": "bug-label-wrap",
+      "lane": "your-call"
+    },
+    {
+      "check": "placeholder-cut",
+      "id": "bug-placeholder-cut",
+      "lane": "proven"
+    },
+    {
+      "check": "dividers-misaligned",
+      "id": "bug-dividers",
+      "lane": "your-call"
+    },
+    {
+      "check": "jump-lands-under-bar",
+      "id": "bug-jump-target",
+      "lane": "proven"
+    },
+    {
+      "check": "sticky-taller-than-window",
+      "id": "bug-tall-sticky",
+      "lane": "proven"
+    },
+    {
+      "check": "layout-shift",
+      "id": "bug-shifted",
+      "lane": "proven"
+    }
   ],
   "alsoAllowed": [
-    { "check": "page-overflow-x", "why": "the planted wide box makes the page scroll sideways" },
-    { "check": "page-wider-than-screen", "why": "the planted wide box makes a phone zoom out" },
-    { "check": "focus-hidden", "detailHas": "bug-bottombar", "why": "the planted bottom bar also hides controls that Tab scrolls to the bottom edge" }
+    {
+      "check": "page-overflow-x",
+      "why": "the planted wide box makes the page scroll sideways"
+    },
+    {
+      "check": "page-wider-than-screen",
+      "why": "the planted wide box makes a phone zoom out"
+    },
+    {
+      "check": "focus-hidden",
+      "detailHas": "bug-bottombar",
+      "why": "the planted bottom bar also hides controls that Tab scrolls to the bottom edge"
+    },
+    {
+      "check": "focus-hidden",
+      "detailHas": "Pay now",
+      "why": "the planted tall sticky card keeps its Pay button below the window, so Tab focus on it is off the screen too"
+    }
+  ],
+  "quiet": [
+    {
+      "check": "card-off-centre",
+      "id": "ok-centred-card"
+    },
+    {
+      "check": "grid-orphan",
+      "id": "ok-wide-last"
+    },
+    {
+      "check": "grid-orphan",
+      "id": "ok-chip-alone"
+    },
+    {
+      "check": "icon-off-centre",
+      "id": "ok-icon-centred"
+    },
+    {
+      "check": "button-inset",
+      "id": "ok-pill-btn"
+    },
+    {
+      "check": "label-wraps",
+      "id": "ok-long-label"
+    },
+    {
+      "check": "placeholder-cut",
+      "id": "ok-placeholder"
+    },
+    {
+      "check": "dividers-misaligned",
+      "id": "ok-fixed-cols"
+    },
+    {
+      "check": "jump-lands-under-bar",
+      "id": "ok-jump-target"
+    },
+    {
+      "check": "sticky-taller-than-window",
+      "id": "ok-scroll-sticky"
+    },
+    {
+      "check": "sticky-taller-than-window",
+      "id": "ok-tall-panel"
+    },
+    {
+      "check": "layout-shift",
+      "id": "ok-steady-text"
+    },
+    {
+      "check": "icon-off-centre",
+      "id": "ok-list-icon",
+      "why": "a list icon held on the middle of its first line"
+    }
   ]
 }

@@ -10,7 +10,8 @@ export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const CACHE = process.env.UI_MEASURE_HOME || path.join(os.homedir(), ".cache", "ui-measure");
 
 // ---------- devices ----------
-export const LAYOUT_WIDTHS = [320, 360, 375, 390, 414, 430, 600, 768, 820, 1024, 1280, 1440, 1920];
+// phones, tablets and computers, plus short laptop windows (1366 wide with the browser's bars taking 111 or 0 px)
+export const LAYOUT_WIDTHS = [320, 360, 375, 390, 412, 430, 600, 768, 820, 1000, 1024, 1200, 1366, 1440, 1920, "1366x657", "1366x768"];
 export const DEVICES = {
   "phone-small": { w: 320, h: 568, mobile: true },
   "phone": { w: 360, h: 740, mobile: true },
@@ -25,6 +26,8 @@ export const DEFAULT_DEVICES = ["phone", "iphone", "tablet", "laptop", "desktop"
 export function widthDevice(w) {
   return { name: `w${w}`, w, h: w <= 600 ? 800 : w <= 1024 ? 1024 : 900, mobile: w < 1024 };
 }
+// a layout size: a width (its usual height), or WIDTHxHEIGHT for a window of that height
+export function sizeDevice(x) { return /^\d+x\d+m?$/.test(String(x)) ? device(String(x)) : widthDevice(+x); }
 export function device(name) {
   if (DEVICES[name]) return { name, ...DEVICES[name] };
   const m = /^(\d+)x(\d+)(m?)$/.exec(name);   // "412x915m" = custom size, m = mobile (touch)
@@ -211,11 +214,20 @@ export async function openPage(browser, url, dev, opts = {}) {
   const userAgent = !dev.mobile ? undefined : dev.w < 600
     ? `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Mobile Safari/537.36`
     : `Mozilla/5.0 (Linux; Android 14; Pixel Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
-  const ctx = await browser.newContext({
+  // opts.ctx: open another page in the same browser profile (a returning visitor keeps cookies and storage)
+  const ctx = opts.ctx || await browser.newContext({
     viewport: { width: dev.w, height: dev.h }, isMobile: !!dev.mobile, hasTouch: !!dev.mobile, userAgent,
     deviceScaleFactor: 1, colorScheme: opts.dark ? "dark" : "light", reducedMotion: opts.reducedMotion ? "reduce" : "no-preference",
   });
-  await ctx.addInitScript(HELPERS);
+  if (!opts.ctx) {
+    await ctx.addInitScript(HELPERS);
+    // dev-only elements are hidden before the page first draws, so hiding them moves nothing
+    if (opts.hide?.length) await ctx.addInitScript(sels => {
+      const css = sels.map(x => `${x}{display:none!important}`).join("\n"), put = () => { const st = document.createElement("style"); st.textContent = css; document.documentElement.appendChild(st); };
+      if (document.documentElement) put(); else document.addEventListener("readystatechange", put, { once: true });
+    }, opts.hide);
+    for (const fn of [].concat(opts.init || [])) await ctx.addInitScript(fn);
+  }
   const page = await ctx.newPage();
   const log = { blocked: [], navigations: [], failed: [], aborted: [], httpErrors: [], pageErrors: [], popups: 0, t0: Date.now() };
   let loaded = false;
@@ -233,7 +245,7 @@ export async function openPage(browser, url, dev, opts = {}) {
     if (r.status() >= 400 && /stylesheet|script|font|image|document/.test(t) && !(t === "document" && r.request().frame() === page.mainFrame()))
       log.httpErrors.push({ type: t, status: r.status(), url: r.url().slice(0, 300) });
   });
-  ctx.on("page", p => { log.popups++; p.close().catch(() => {}); });
+  page.on("popup", p => { log.popups++; p.close().catch(() => {}); });   // a new tab this page opened
   page.on("dialog", d => d.dismiss().catch(() => {}));
   await page.route("**/*", route => {
     const q = route.request();
@@ -241,11 +253,12 @@ export async function openPage(browser, url, dev, opts = {}) {
     if (loaded && q.isNavigationRequest() && q.frame() === page.mainFrame()) { log.navigations.push({ at: Date.now(), url: q.url().slice(0, 300) }); return route.abort("blockedbyclient"); }
     return route.continue();
   });
+  if (opts.beforeGoto) await opts.beforeGoto(page, ctx);
   const resp = await page.goto(url, { waitUntil: "load", timeout: opts.timeout || 90000 });
   if (resp && resp.status() >= 400) log.mainStatus = resp.status();
   loaded = true;
   await settle(page, opts);
-  if (opts.hide?.length) await page.evaluate(sels => sels.forEach(s => document.querySelectorAll(s).forEach(e => e.remove())), opts.hide);
+  if (opts.hide?.length) await page.evaluate(sels => sels.forEach(s => { try { document.querySelectorAll(s).forEach(e => e.remove()); } catch {} }), opts.hide);
   if (opts.state?.length) { log.state = await runSteps(page, dev, opts.state, { quiet: true }); await settle(page, { ...opts, lazy: false }); }
   return { ctx, page, log };
 }
@@ -270,7 +283,9 @@ export async function tap(page, dev, x, y) {
 
 // ---------- steps: reach a state, or run a flow ----------
 // A step is one of: {"tap": "<locator>"}, {"fill": "<locator>", "value": "..."}, {"press": "Tab"}, {"scroll": "<locator>"|number},
-// {"wait": ms}, {"expect": "<locator>", "visible": true|false, "focused": true|false, "label": "..."}.
+// {"select": "<locator>", "value": "..."}, {"text": "<locator>", "value": "...", "all": false} (put other words in matching
+// elements, in this browser only, to try long or short data), {"wait": ms},
+// {"expect": "<locator>", "visible": true|false, "focused": true|false, "label": "..."}.
 // Locators are Playwright selectors: "text=Pay", "css=#user_id", "role=button[name=/pay/i]" or plain CSS.
 export async function runSteps(page, dev, steps, opts = {}) {
   const results = [];
@@ -298,6 +313,12 @@ export async function runSteps(page, dev, steps, opts = {}) {
         await loc.fill(String(step.value ?? ""));
       } else if (step.press) {
         await page.keyboard.press(step.press);
+      } else if (step.select !== undefined) {
+        await page.locator(step.select).first().selectOption(String(step.value ?? ""));
+      } else if (step.text !== undefined) {
+        // long names, two-line names, big numbers: change the words on screen (the page's files are not touched)
+        const n = await page.locator(step.text).evaluateAll((els, [v, all]) => { (all ? els : els.slice(0, 1)).forEach(e => { e.textContent = v; }); return els.length; }, [String(step.value ?? ""), step.all !== false]);
+        if (!n) throw new Error("no element matches");
       } else if (step.scroll !== undefined) {
         if (typeof step.scroll === "number") await page.evaluate(y => __um.jump(y), step.scroll);
         else await page.locator(step.scroll).first().evaluate(e => e.scrollIntoView({ block: "center", behavior: "instant" }));
@@ -329,6 +350,11 @@ export function readSteps(file) {
   if (!file) return [];
   const j = JSON.parse(fs.readFileSync(file, "utf8"));
   return Array.isArray(j) ? j : j.steps;
+}
+// --state a.json,b.json (or --state given twice): one state per file, named after the file; none = the page as loaded
+export function readStates(arg) {
+  const files = list(arg);
+  return files.length ? files.map(f => ({ name: path.basename(f, ".json"), steps: readSteps(f) })) : [{ name: null, steps: [] }];
 }
 
 // ---------- proof screenshots ----------

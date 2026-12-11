@@ -15,7 +15,7 @@ A full check of a page, done the way a careful tester would do it. The user can 
 
 | Pass | Skill | Status |
 |---|---|---|
-| Layout and position: overlap, cut-off text, sideways scroll, sticky bars, misaligned edges | `find-position` | available |
+| Layout and position: overlap, cut-off text, sideways scroll, sticky bars, cards and icons off centre, labels that wrap, rows out of line, content that jumps while loading | `find-position` | available |
 | Function: dead or covered controls, keyboard focus, layers left open, form errors | `find-function` | available |
 | Checking every finding before it is reported | `disprove` | available, always runs |
 | Hover and tap states, consistency (spacing, fonts, colours), AI-looking design, motion | — | **not in this version** |
@@ -28,7 +28,7 @@ Read these from the user's message:
 - **Target:** a URL, a running dev server, or a path to a `.html` file. If none is given, ask for one: it is the only thing worth asking.
 - **Focus:** any problems the user already describes. Each one gets an answer in the report: confirmed, not reproduced, or not tested.
 - **Live page:** if the target is a demo, a live URL lets you check whether demo problems also exist live.
-- **Sizes:** the defaults cover small and normal phones, tablets, laptops and big screens. Use the user's sizes when they give them.
+- **Sizes:** the defaults cover every common phone, tablet and computer width from 320 to 1920, short laptop windows, and the page's own breakpoints. Use the user's sizes when they give them, but say what the defaults would have added.
 - **The page itself, not a preview tool:** if the page is shown inside an editor, preview frame or "edit lab", test the page file or URL that tool loads. A fix that only exists in the tool does not reach visitors. Hide buttons that only the tool adds, and say so in the report.
 - **An earlier report:** if the user says problems were fixed, or points to an earlier `design-review/` folder, this is a re-check. Follow "Re-check after a fix" below as well.
 
@@ -43,7 +43,7 @@ If you have a task-list tool, add one entry per step.
    - the target (and the live URL, if given);
    - the sizes;
    - the user's known problems;
-   - the page's states worth testing, such as "a pack is chosen, so the buy bar shows" or "the menu is open";
+   - the page's states worth testing: each option of every selector or tab, menus and popups open, error messages showing, and long or short data (the longest real name, a one-word name);
    - the main tasks a visitor comes to do;
    - any preview or dev-only elements you will hide, and why.
 

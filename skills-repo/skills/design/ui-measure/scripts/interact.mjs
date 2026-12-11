@@ -143,7 +143,8 @@ const LOOK = again => {
   if (!again) { if (e.dataset.umTab) return { repeat: true }; e.dataset.umTab = "1"; }
   const r = e.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return { tiny: true, path: __um.path(e) };
   const layers = __um.layers();
-  const hit = __um.asSeen(e, () => document.elementFromPoint(Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1), Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1)));
+  const m = __um.mainRect(e);   // the same point the cover test aims at (the bigger line of a link that wraps)
+  const hit = __um.asSeen(e, () => document.elementFromPoint(Math.min(Math.max(m.left + m.width / 2, 0), innerWidth - 1), Math.min(Math.max(m.top + m.height / 2, 0), innerHeight - 1)));
   let coverLayer = layers.find(l => !l.contains(e) && !e.contains(l) && hit && l.contains(hit));
   const cover = __um.cover(e), coverEl = cover.byPath && document.querySelector(cover.byPath);
   // a dismissible notice (cookie banner, promo) on top of focus: the visitor can close it, so it is the owner's call
