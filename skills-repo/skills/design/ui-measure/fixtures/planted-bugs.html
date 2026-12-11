@@ -45,6 +45,12 @@
 </style>
 </head>
 <body>
+<a href="#ok-main" id="ok-skip-link">Skip to content</a>
+<style>
+  /* slides in over 0.5 s when it gets focus: measured too early, it looks hidden */
+  #ok-skip-link { position: fixed; left: 8px; top: 8px; z-index: 200; background: #fff; padding: 8px 12px; border: 2px solid #06f; transform: translateY(-200%); transition: transform .5s; }
+  #ok-skip-link:focus { transform: none; }
+</style>
 <header>
   <strong>Planted shop</strong>
   <input id="search" type="search" placeholder="Search" aria-label="Search">
@@ -92,6 +98,16 @@
   <div id="ok-scroll-table" tabindex="0" role="region" aria-label="Bonus table" style="overflow-x:auto;max-width:100%;margin:12px 0;border:1px solid #ccc">
     <table style="width:100%;border-collapse:collapse"><tr><th>Pack</th><th>Bonus</th></tr><tr><td>100</td><td>+55</td></tr></table>
   </div>
+  <p style="width:180px;margin:12px 0">Read <a href="#terms" id="ok-wrapped-link">the full terms and conditions of sale</a> <a href="#privacy" id="ok-next-to-wrapped">and privacy</a> today.</p>
+  <div id="ok-kbd-menu" style="position:relative;margin:12px 0">
+    <button type="button" aria-expanded="false" onclick="this.setAttribute('aria-expanded', this.getAttribute('aria-expanded') !== 'true')">Products menu</button>
+    <div class="kbd-panel"><a href="#themes">Themes</a> <a href="#domains">Domains</a></div>
+  </div>
+  <style>
+    /* a menu that shows on keyboard focus but ignores the mouse: hit-testing looks straight through it */
+    .kbd-panel { position: absolute; top: 100%; left: 0; z-index: 30; background: #fff; border: 1px solid #ccc; padding: 8px; display: flex; gap: 12px; opacity: 0; pointer-events: none; transition: opacity .3s; }
+    #ok-kbd-menu:focus-within .kbd-panel { opacity: 1; }
+  </style>
   <div id="ok-padded-chip" style="width:40px;padding:6px 16px;overflow:hidden;box-sizing:border-box;white-space:nowrap;font-size:12px;background:#335;color:#fff">PSP</div>
   <div id="bug-clip-text">This label is far too long for its fixed-width box and gets cut off</div>
   <div id="bug-wide-box">A box with min-width 520px: wider than a phone screen.</div>
@@ -108,6 +124,13 @@
 
   <div class="card">
     <a id="ok-tip-link" href="#guide" style="display:inline-flex;position:relative">Buying guide<span style="position:absolute;left:260px;top:0;white-space:nowrap;visibility:hidden">A hidden tooltip, far to the right</span></a>
+  </div>
+
+  <div class="card">
+    <button id="ok-cropped-pic" type="button" onclick="this.setAttribute('aria-pressed','true')" style="display:block;width:100%;background:none;border:0;padding:0;text-align:left;font:inherit">
+      <span style="display:block;overflow:hidden;height:60px"><svg width="420" height="60" aria-hidden="true"><rect width="420" height="60" fill="#9cf"/></svg></span>
+      A card-button whose wide picture is cropped by its frame
+    </button>
   </div>
 
   <div class="card">

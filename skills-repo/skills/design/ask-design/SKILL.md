@@ -1,13 +1,12 @@
 ---
 name: ask-design
-description: Check a web page or local HTML demo for UI problems at phone, tablet and computer sizes, and get back only proven problems with screenshots, plus what works and what was not tested. Covers layout and position (overlap, cut-off text, sticky bars covering content) and function (dead buttons, covered controls, broken form errors, keyboard focus). Find-only, never fixes. Use when the user asks to check, audit or QA a page's design or UI.
+description: Run a full design check of a web page or local HTML demo at phone, tablet and computer sizes, and get back only proven problems with screenshots, plus what works and what was not tested. Covers layout (overlap, cut-off text, sticky bars covering content) and function (dead buttons, covered controls, broken form errors, keyboard focus), and re-checks earlier problems after a fix. Find-only, never fixes. Use when the user asks for a design check, UI audit or QA of a page, or to confirm that design problems were fixed. For layout alone use find-position, for behaviour alone use find-function.
 argument-hint: "[URL or path to .html] [what to focus on]"
-disable-model-invocation: true
 ---
 
 # Ask Design
 
-One command that checks a page the way a careful tester would. It measures with code, looks at the screenshots, tries every problem again, and reports only what survives. **Find-only:**
+A full check of a page, done the way a careful tester would do it. The user can start it with `/ask-design`, or ask their agent to run a design check. It measures with code, looks at the screenshots, tries every problem again, and reports only what survives. **Find-only:**
 - the project is never edited;
 - no data is sent;
 - nothing is written outside the run folder.
@@ -30,6 +29,8 @@ Read these from the user's message:
 - **Focus:** any problems the user already describes. Each one gets an answer in the report: confirmed, not reproduced, or not tested.
 - **Live page:** if the target is a demo, a live URL lets you check whether demo problems also exist live.
 - **Sizes:** the defaults cover small and normal phones, tablets, laptops and big screens. Use the user's sizes when they give them.
+- **The page itself, not a preview tool:** if the page is shown inside an editor, preview frame or "edit lab", test the page file or URL that tool loads. A fix that only exists in the tool does not reach visitors. Hide buttons that only the tool adds, and say so in the report.
+- **An earlier report:** if the user says problems were fixed, or points to an earlier `design-review/` folder, this is a re-check. Follow "Re-check after a fix" below as well.
 
 Only check pages the user owns or is allowed to test. If it is clearly someone else's site, say that this check only looks and never sends data, and continue only with the user's go-ahead.
 
@@ -54,6 +55,16 @@ If you have a task-list tool, add one entry per step.
 
 How to run a skill: in Claude Code, call the Skill tool with its name. Elsewhere, open that skill's `SKILL.md` and follow it.
 
+## Re-check after a fix
+
+When earlier problems were fixed, prove each fix rather than trusting it:
+
+1. **List the earlier problems.** Take them from the earlier `REPORT.md`, or from the user. Use the same IDs.
+2. **Re-run what found each one,** on the new page, at the same size and state: the same `layout.mjs` width, the same `interact.mjs` device, or the same flow file. Keep the flow files from the first run in the run folder (`steps/`) so this is possible.
+3. **Compare with the old page when you can.** If a copy of the page from before the fix exists (a backup or an earlier commit), run the same check on it too. The old page failing and the new page passing is the strongest proof. Never edit or restore the backup.
+4. **Run the full check as well** (steps 3 to 5 above). A fix can break something else.
+5. **Report each earlier problem as one of:** fixed (with before and after numbers or screenshots), not fixed, or changed (different, but still a problem). Put this in a "Re-check of earlier problems" section at the top of `REPORT.md`, followed by the usual sections for anything new.
+
 ## REPORT.md
 
 Write it for the site owner, not for a developer. Plain words; numbers only where they prove something.
@@ -62,6 +73,9 @@ Write it for the site owner, not for a developer. Plain words; numbers only wher
 # <page> — design check, <date>
 
 Target, sizes, states tested, and what was hidden as dev-only.
+
+## Re-check of earlier problems
+Only on a re-check: each earlier problem, fixed / not fixed / changed, with before and after evidence.
 
 ## Real problems
 For each VERIFIED finding:

@@ -15,8 +15,9 @@ try {
   if (!a.steps) throw new Error("Give --steps <flow.json>.");
   const flow = JSON.parse(fs.readFileSync(a.steps, "utf8"));
   const steps = Array.isArray(flow) ? flow : flow.steps, name = flow.name || path.basename(a.steps, ".json");
-  const out = outDir(a.out || "ui-measure-out");
   const devs = (list(a.devices).length ? list(a.devices) : ["iphone", "tablet", "laptop"]).map(device);
+  const esc = t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const out = outDir(a.out || "ui-measure-out", new RegExp(`^flow-${esc(slug(name))}-(${devs.map(d => esc(d.name)).join("|")})-`));
   const browser = await launch();
   const results = [];
   for (const d of devs) {

@@ -77,7 +77,7 @@ Step kinds:
 
 ## What comes back
 
-Each script writes JSON to `--out` (`layout.json`, `interact.json`, `flow-<name>.json`) and screenshots to `--out/proof/` and `--out/shots/`. Every finding has these fields:
+Each script writes JSON to `--out` (`layout.json`, `interact.json`, `flow-<name>.json`) and screenshots to `--out/proof/` and `--out/shots/`. Running a script again into the same folder first removes that script's own old proof screenshots, so an old screenshot never sits next to a new report. Every finding has these fields:
 - `check`, `label` (readable) and `path` (exact CSS path);
 - `at` (the widths or devices where it happened) and `details`;
 - `lane`, `reproduced` and `proof`.
@@ -108,6 +108,9 @@ These are not reported:
 - a tapped button taking focus, a tab or filter that is already selected, keyboard-only buttons that ignore taps;
 - controls that work by sending data (reported as "tries to send data", not dead);
 - anything that moved between two measurements a second apart (slide-ins, carousels), and smooth scrolling still moving;
+- a menu or skip link still sliding in when keyboard focus arrives (it is measured again once its animation ends);
+- a menu that shows on keyboard focus but ignores the mouse (`pointer-events: none`), which a plain hit-test looks straight through;
+- pictures inside a control that its own frame crops;
 - cookie banners and other dismissible notices: reported once, as your call, not as bars hiding content.
 
 The `disprove` skill holds the full list of look-alikes to check by hand.

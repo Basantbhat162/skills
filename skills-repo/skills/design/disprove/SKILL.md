@@ -57,6 +57,7 @@ Write the verdict, the reason, and the evidence (a screenshot path, numbers, or 
 - Smooth scrolling still moving when something was measured.
 - Images still loading, which look like empty gaps.
 - Slide-in and entrance animations, carousels and marquees caught mid-move. Measure again a second later.
+- A menu or skip link that fades or slides in when it gets keyboard focus, judged before it finished. Look at the proof screenshot: if the focused item shows, it is fine.
 - A menu, search screen or dialog left open by an *earlier* step of the same test. It is a real bug only if a person's own actions leave it open, as in the Tab case.
 
 **Taps**

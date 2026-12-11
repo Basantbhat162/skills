@@ -2,4 +2,4 @@ interface:
   display_name: "Ask Design"
   short_description: "Check a page at phone, tablet and computer sizes; get only proven UI problems"
 policy:
-  allow_implicit_invocation: false
+  allow_implicit_invocation: true

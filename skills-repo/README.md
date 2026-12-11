@@ -86,7 +86,7 @@ You type one command; it measures your page in a real browser, looks at the scre
 
 | Skill | What it does |
 |---|---|
-| [`ask-design`](skills/design/ask-design/SKILL.md) | The command you type. Plans the check, runs the passes below, and writes one plain-language report. |
+| [`ask-design`](skills/design/ask-design/SKILL.md) | The full check. Type `/ask-design`, or ask your agent for a design check. Plans the check, runs the passes below, re-checks earlier problems after a fix, and writes one plain-language report. |
 | [`find-position`](skills/design/find-position/SKILL.md) | Overlap, cut-off text, sideways scroll, sticky headers and bars covering content, edges out of line. |
 | [`find-function`](skills/design/find-function/SKILL.md) | Buttons that do nothing, controls hidden under something, keyboard focus out of sight, menus or search screens left open, forms that fail without saying why. |
 | [`disprove`](skills/design/disprove/SKILL.md) | Tries to prove every finding wrong before it is reported: fresh-page re-check, fresh look at the screenshot, a list of known look-alikes. |
@@ -103,6 +103,7 @@ The first run checks for Node 18+, Playwright and a browser, and prints the one 
 ```text
 /ask-design https://example.com
 /ask-design ./demo/index.html   The sticky buy bar covers the cards on my phone. Live: https://example.com/product
+/ask-design ./demo/index.html   I fixed the problems in design-review/2026-01-10-index/REPORT.md. Check them again.
 ```
 
 You get `design-review/<date>-<page>/REPORT.md`:
@@ -118,13 +119,12 @@ You get `design-review/<date>-<page>/REPORT.md`:
 - nothing is written outside `design-review/`.
 
 **How it is tested:**
-- `node skills/design/ui-measure/scripts/selftest.mjs` runs the scripts on a page with 11 planted bugs and 24 look-alikes that are fine. It passes only if all 11 bugs are found and no look-alike lands among the proven problems.
+- `node skills/design/ui-measure/scripts/selftest.mjs` runs the scripts on a page with 11 planted bugs and more than 25 look-alikes that are fine. It passes only if all 11 bugs are found and no look-alike lands among the proven problems.
 - On a real shop page, about 450 warnings from raw layout tools held 4 real problems. This pack found those 4 with no false alarms after its re-checks.
 
 **Honest limits:**
 - This version checks layout and function only. Hover states, consistency of spacing and type, AI-looking design and motion are planned, not included.
 - It measures in Chromium. Safari and real devices can differ.
-- Known false alarm: on some big animated card layouts, the "button sticks out of its card" check reports cards far outside their section. The `disprove` step's screenshot check is there to throw these out.
 - It needs an agent that can run commands on your computer, such as Claude Code or the Codex CLI. Chat-only apps can't open the browser.
 - It was tested on Windows with Chrome. The scripts are plain Node and should run the same on macOS and Linux, but they haven't been run there yet.
 - Pages behind a login are mostly out of reach.

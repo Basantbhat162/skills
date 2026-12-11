@@ -29,6 +29,8 @@ This skill uses the `ui-measure` skill's scripts. Load `ui-measure` first. `UM` 
    - the summary shows the chosen item.
 
    **Never fill a flow with real personal or payment data, and never aim to complete a purchase.** The scripts block sending anyway.
+
+   Save each flow file in `<run>/steps/` and give it a name that says what it tests, for example `search-closes-when-tab-leaves.json`. A re-check after a fix runs the same files again.
 3. **Run the flows** at phone, tablet and laptop: `node UM/scripts/flow.mjs <target> --steps <flow.json> --out <run>/raw`.
 4. **Look.** Open the flow screenshots (`<run>/raw/proof/flow-*`) and the proof screenshot of every finding. Check with your own eyes:
    - Is the error readable?

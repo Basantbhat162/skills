@@ -45,7 +45,7 @@ async function tryOne(page, dev, log, i) {
     // a control in a fixed bar (back to top, menu) is tested half-way down the page, where people use it
     let inBar = false; for (let a = e; a && a !== document.body; a = a.parentElement) if (/fixed|sticky/.test(getComputedStyle(a).position)) inBar = true;
     if (inBar) __um.jump(Math.round(__um.maxY() / 2)); else e.scrollIntoView({ block: "center", behavior: "instant" });
-    const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const r = __um.mainRect(e), x = r.left + r.width / 2, y = r.top + r.height / 2;
     if (y < 0 || y >= innerHeight || x < 0 || x >= innerWidth) return { x, y, off: true };
     const t = document.elementFromPoint(x, y), ok = __um.sameTarget(e, t);
     // under a cookie banner or other dismissible notice: not a bug of the control; the notice is reported by layout.mjs
@@ -137,6 +137,26 @@ async function tapsAt(browser, url, dev, opts, out) {
   return { tried: cands.length, tapped: cands.filter(c => c.tappable).length, works, suspects: suspects.length, confirmed };
 }
 
+// what a keyboard user sees at the focused control. again=true looks at the same stop a second time.
+const LOOK = again => {
+  const e = document.activeElement; if (!e || e === document.body || e === document.documentElement) return null;
+  if (!again) { if (e.dataset.umTab) return { repeat: true }; e.dataset.umTab = "1"; }
+  const r = e.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return { tiny: true, path: __um.path(e) };
+  const layers = __um.layers();
+  const hit = __um.asSeen(e, () => document.elementFromPoint(Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1), Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1)));
+  let coverLayer = layers.find(l => !l.contains(e) && !e.contains(l) && hit && l.contains(hit));
+  const cover = __um.cover(e), coverEl = cover.byPath && document.querySelector(cover.byPath);
+  // a dismissible notice (cookie banner, promo) on top of focus: the visitor can close it, so it is the owner's call
+  const notice = (coverLayer && __um.isNotice(coverLayer) && coverLayer) || (cover.share >= 0.6 && coverEl && [...__um.bars(), ...layers].find(b => b.contains(coverEl) && __um.isNotice(b))) || null;
+  if (notice) coverLayer = null;
+  return { path: __um.path(e), label: __um.label(e), text: __um.txt(e), cover, layer: coverLayer ? { path: __um.path(coverLayer), label: __um.label(coverLayer) } : null,
+    notice: notice ? { path: __um.path(notice), label: __um.label(notice), text: __um.txt(notice).slice(0, 50) } : null,
+    // inside something that keeps moving (a marquee, an auto-playing carousel): where it is depends on the moment
+    sideways: (r.right <= 0 || r.left >= innerWidth) && r.bottom > 0 && r.top < innerHeight,   // beside the screen: an item of a carousel or marquee
+    moving: (() => { for (let a = e; a && a !== document.body; a = a.parentElement) for (const an of a.getAnimations?.() || []) if (an.playState === "running" && !Number.isFinite(an.effect?.getComputedTiming?.().endTime)) return true; return false; })(),
+    layersHere: layers.map(l => __um.path(l)), scrollY: Math.round(scrollY) };
+};
+
 // Tab through the page like a keyboard user. After each press, wait for smooth scrolling to stop, then check the focused control.
 async function walk(browser, url, dev, opts, out, prove) {
   const { ctx, page } = await openPage(browser, url, dev, opts);
@@ -148,23 +168,13 @@ async function walk(browser, url, dev, opts, out, prove) {
       await page.waitForTimeout(60);
       await page.evaluate(() => __um.waitScroll()).catch(() => {});
       if (!(await alive(page))) break;
-      const st = await page.evaluate(() => {
-        const e = document.activeElement; if (!e || e === document.body || e === document.documentElement) return null;
-        if (e.dataset.umTab) return { repeat: true }; e.dataset.umTab = "1";
-        const r = e.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return { tiny: true, path: __um.path(e) };
-        const layers = __um.layers();
-        let coverLayer = layers.find(l => !l.contains(e) && !e.contains(l) && (() => { const t = document.elementFromPoint(Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1), Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1)); return t && l.contains(t); })());
-        const cover = __um.cover(e), coverEl = cover.byPath && document.querySelector(cover.byPath);
-        // a dismissible notice (cookie banner, promo) on top of focus: the visitor can close it, so it is the owner's call
-        const notice = (coverLayer && __um.isNotice(coverLayer) && coverLayer) || (cover.share >= 0.6 && coverEl && [...__um.bars(), ...layers].find(b => b.contains(coverEl) && __um.isNotice(b))) || null;
-        if (notice) coverLayer = null;
-        return { path: __um.path(e), label: __um.label(e), text: __um.txt(e), cover, layer: coverLayer ? { path: __um.path(coverLayer), label: __um.label(coverLayer) } : null,
-          notice: notice ? { path: __um.path(notice), label: __um.label(notice), text: __um.txt(notice).slice(0, 50) } : null,
-          // inside something that keeps moving (a marquee, an auto-playing carousel): where it is depends on the moment
-          sideways: (r.right <= 0 || r.left >= innerWidth) && r.bottom > 0 && r.top < innerHeight,   // beside the screen: an item of a carousel or marquee
-          moving: (() => { for (let a = e; a && a !== document.body; a = a.parentElement) for (const an of a.getAnimations?.() || []) if (an.playState === "running" && !Number.isFinite(an.effect?.getComputedTiming?.().endTime)) return true; return false; })(),
-          layersHere: layers.map(l => __um.path(l)), scrollY: Math.round(scrollY) };
-      });
+      let st = await page.evaluate(LOOK, false);
+      if (st && !st.repeat && !st.tiny && (st.layer || st.cover.share >= 0.6)) {
+        // menus, skip links and search screens often fade or slide when focus arrives or leaves: let that finish, then look again
+        await page.evaluate(() => __um.waitAnims(1200)).catch(() => {}); await page.waitForTimeout(120);
+        const again = await page.evaluate(LOOK, true).catch(() => null);
+        if (again && again.path === st.path) st = again;
+      }
       if (!st) continue; if (st.repeat) break; if (st.tiny) continue;
       stops.push(st.path); labels.push(`"${st.text.slice(0, 30)}" (${st.label.split(" > ").pop()})`);
       for (const l of st.layersHere) if (!opened.has(l)) opened.set(l, stops.length - 1);   // the stop at which each layer appeared
@@ -208,7 +218,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const a = args();
   try {
     const url = targetUrl(a._[0]);
-    const out = outDir(a.out || "ui-measure-out");
+    const out = outDir(a.out || "ui-measure-out", /^(tap|tab)-[\w-]+\.png$/);
     const devs = (list(a.devices).length ? list(a.devices) : DEFAULT_DEVICES).map(device);
     const opts = { hide: list(a.hide), state: readSteps(a.state), max: +(a.max || 80), maxTab: +(a["max-tab"] || 250) };
     const browser = await launch();

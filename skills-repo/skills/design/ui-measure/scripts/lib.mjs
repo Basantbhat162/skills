@@ -51,7 +51,13 @@ export function targetUrl(t) {
   if (!fs.existsSync(p)) throw new Error(`File not found: ${p}`);
   return pathToFileURL(p).href;
 }
-export function outDir(dir) { fs.mkdirSync(path.join(dir, "proof"), { recursive: true }); return dir; }
+// make <dir>/proof. mine: the names of this script's own screenshots; those left from an earlier run are removed,
+// so a folder used twice never shows an old screenshot next to the new report. Other files are never touched.
+export function outDir(dir, mine) {
+  const p = path.join(dir, "proof"); fs.mkdirSync(p, { recursive: true });
+  if (mine) for (const f of fs.readdirSync(p)) if (mine.test(f)) fs.rmSync(path.join(p, f), { force: true });
+  return dir;
+}
 export const save = (file, data) => fs.writeFileSync(file, JSON.stringify(data, null, 1));
 export const slug = s => String(s).replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 60).toLowerCase();
 
@@ -152,9 +158,22 @@ export const HELPERS = () => {
     if (ctrl.tagName === "LABEL" && ctrl.control && (hit === ctrl.control || ctrl.control.contains(hit))) return true;   // a floating label under its own field
     return false;
   };
+  // the part of el to aim at: for a link or label that wraps onto two lines, the bigger line, not the middle of both
+  um.mainRect = el => { const rs = [...el.getClientRects()].filter(x => x.width > 0 && x.height > 0);
+    return rs.length > 1 ? rs.reduce((a, b) => (a.width * a.height >= b.width * b.height ? a : b)) : el.getBoundingClientRect(); };
+  // run fn while el answers hit-testing. The question is "can a person see it": an element that ignores the mouse
+  // (pointer-events: none, like a menu that opens on keyboard focus) is invisible to hit-testing, so for the
+  // measurement only it is made to answer, then put back exactly as it was.
+  um.asSeen = (el, fn) => {
+    const ghost = getComputedStyle(el).pointerEvents === "none", was = el.style.getPropertyValue("pointer-events"), pri = el.style.getPropertyPriority("pointer-events");
+    if (ghost) el.style.setProperty("pointer-events", "auto", "important");
+    try { return fn(); }
+    finally { if (ghost) { if (was) el.style.setProperty("pointer-events", was, pri); else el.style.removeProperty("pointer-events"); } }
+  };
   // share of 5 sample points of el that are hidden under something else, and what that is
-  um.cover = (el, onlyBars = false) => {
-    const r = el.getBoundingClientRect(), B = onlyBars ? um.bars().filter(b => !b.contains(el)) : null;
+  um.cover = (el, onlyBars = false) => um.asSeen(el, () => um.coverNow(el, onlyBars));
+  um.coverNow = (el, onlyBars) => {
+    const r = um.mainRect(el), B = onlyBars ? um.bars().filter(b => !b.contains(el)) : null;
     let hit = 0, n = 0, by = null, byPath = null;
     for (const [fx, fy] of [[.5, .5], [.2, .3], [.8, .3], [.2, .7], [.8, .7]]) {
       const x = r.left + r.width * fx, y = r.top + r.height * fy; n++;
@@ -264,7 +283,7 @@ export async function runSteps(page, dev, steps, opts = {}) {
         await page.waitForTimeout(150);
         // hit-test in page coordinates; when a phone has zoomed out, screen coordinates differ by the zoom
         const p = await loc.evaluate(e => {
-          const b = e.getBoundingClientRect(); if (b.width < 1 || b.height < 1) return null;
+          const b = __um.mainRect(e); if (b.width < 1 || b.height < 1) return null;
           const x = b.left + b.width / 2, y = b.top + b.height / 2, t = document.elementFromPoint(x, y), v = window.visualViewport || { offsetLeft: 0, offsetTop: 0, scale: 1 };
           return { hit: t ? __um.label(t) : null, covered: !__um.sameTarget(e, t), sx: (x - v.offsetLeft) * v.scale, sy: (y - v.offsetTop) * v.scale };
         });

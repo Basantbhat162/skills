@@ -106,14 +106,26 @@
     return ratio;
   };
   // ui-measure: the boxes of what a person can actually see inside el: visible text (not screen-reader-only), and icons or images
+  // Parts hidden by a clipping box inside el (overflow: hidden, a picture cropped by its frame) are cut away; for text,
+  // el's own clipping is left in, since that is what the clipped-text check measures.
   const inkOf = (el, textOnly) => {
     const R = [], rg = document.createRange(), tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    const clip = (x, from) => {
+      let l = x.left, r = x.right, t = x.top, b = x.bottom;
+      for (let a = from; a && (textOnly ? a !== el : true); a = a === el ? null : a.parentElement) {
+        const s = getComputedStyle(a), q = a.getBoundingClientRect();
+        if (s.overflowX !== "visible") { l = Math.max(l, q.left); r = Math.min(r, q.right); }
+        if (s.overflowY !== "visible") { t = Math.max(t, q.top); b = Math.min(b, q.bottom); }
+      }
+      return r - l > 0.5 && b - t > 0.5 ? { left: l, right: r, top: t, bottom: b, width: r - l, height: b - t } : null;
+    };
     for (let n; (n = tw.nextNode());) {
       if (n.nodeType === 3) {
         const p = n.parentElement;
         if (!n.textContent.trim() || !p || !visible(p) || srOnly(p, getComputedStyle(p))) continue;
-        rg.selectNodeContents(n); R.push(...[...rg.getClientRects()].filter(x => x.width > 0 && x.height > 0));
-      } else if (!textOnly && /^(svg|img|video|canvas|picture)$/i.test(n.tagName) && visible(n)) R.push(n.getBoundingClientRect());
+        rg.selectNodeContents(n);
+        for (const x of rg.getClientRects()) if (x.width > 0 && x.height > 0) { const c = clip(x, p); if (c) R.push(c); }
+      } else if (!textOnly && /^(svg|img|video|canvas|picture)$/i.test(n.tagName) && visible(n)) { const c = clip(n.getBoundingClientRect(), n.parentElement); if (c) R.push(c); }
     }
     return R;
   };

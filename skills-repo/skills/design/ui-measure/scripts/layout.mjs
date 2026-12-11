@@ -230,7 +230,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const a = args();
   try {
     const url = targetUrl(a._[0]);
-    const out = outDir(a.out || "ui-measure-out");
+    const out = outDir(a.out || "ui-measure-out", /^L\d+-w\d+\.png$/);
     const shotsDir = a["no-shots"] ? null : path.join(out, "shots"); if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
     const widths = list(a.widths).map(Number).filter(Boolean);
     const devs = (widths.length ? widths : LAYOUT_WIDTHS).map(widthDevice);
