@@ -31,14 +31,17 @@
   // does a person see this box's edge: a border, a shadow, a picture, or a fill unlike what is behind it
   const showsEdge = (el, s = css(el)) => s.boxShadow !== "none" || (s.backgroundImage !== "none" && !/text/.test(s.backgroundClip + s.webkitBackgroundClip))   // gradient-filled words are not a box
     || (() => { if (/text/.test(s.backgroundClip + s.webkitBackgroundClip)) return false; const c = rgba(s.backgroundColor); if (c[3] <= 0.1) return false; const b = behind(el); return c.slice(0, 3).some((v, i) => Math.abs(v - b[i]) > 6); })()
-    || ["Top", "Right", "Bottom", "Left"].some(k => num(s[`border${k}Width`]) > 0 && s[`border${k}Style`] !== "none" && rgba(s[`border${k}Color`])[3] > 0.1);
+    || ["Top", "Right", "Bottom", "Left"].some(k => num(s[`border${k}Width`]) > 0 && s[`border${k}Style`] !== "none" && rgba(s[`border${k}Color`])[3] > 0.1)
+    || (s.outlineStyle !== "none" && num(s.outlineWidth) > 0 && rgba(s.outlineColor)[3] > 0.1);
   const radius = (s, corner, r) => Math.min(num(s[`border${corner}Radius`]), r.height / 2, r.width / 2);
 
   // what a person sees inside el: lines of text, pictures, and small filled boxes (buttons, badges).
   // Extras placed with position absolute or fixed (ribbons, corner badges, screen-reader text) are left out;
   // parts cropped by a clipping box are cut away.
   const rg = document.createRange();
-  const inkOf = (el, { pics = true, boxes = true } = {}) => {
+  // inside: also count pieces placed with position absolute that sit wholly inside el (a line pinned to a card's
+  // bottom is content; a ribbon hanging over its edge is not)
+  const inkOf = (el, { pics = true, boxes = true, inside = false } = {}) => {
     const ink = [], er = R(el);
     const clip = (q, from) => {
       let l = q.left, t = q.top, r = q.right, b = q.bottom;
@@ -52,12 +55,17 @@
     const walk = node => {
       for (const n of node.childNodes) {
         if (n.nodeType === 3) {
-          if (!n.textContent.trim()) continue;
+          if (!n.textContent.trim() || (node.localName === "details" && !node.open)) continue;
           rg.selectNodeContents(n);
           for (const q of rg.getClientRects()) if (q.width > 0.5 && q.height > 0.5) { const c = clip(q, n.parentElement); if (c) ink.push({ ...c, kind: "text", node: n }); }
         } else if (n.nodeType === 1) {
           const s = css(n);
-          if (s.display === "none" || s.visibility === "hidden" || +s.opacity <= 0.05 || /absolute|fixed/.test(s.position)) continue;
+          if (s.display === "none" || s.visibility === "hidden" || +s.opacity <= 0.05 || s.position === "fixed") continue;
+          if (s.clip !== "auto" || /inset\(50%\)|circle\(0/.test(s.clipPath)) continue;   // screen-reader-only text
+          if (s.position === "absolute") { const q = R(n); if (!inside || q.width <= 2 || q.height <= 2 || q.top < er.top - 0.5 || q.left < er.left - 0.5 || q.bottom > er.bottom + 0.5 || q.right > er.right + 0.5) continue; }
+          // the answer inside a closed <details>, and other skipped content (a display: contents wrapper has no box of
+          // its own and always answers false, so it is walked through)
+          if (s.display !== "contents" && n.checkVisibility?.({ checkVisibilityCSS: true }) === false) continue;
           if (/^(img|svg|video|canvas|picture|iframe|input|select|textarea|object)$/.test(n.localName)) {
             if (pics) { const c = clip(R(n), n.parentElement); if (c) ink.push({ ...c, kind: "pic", node: n }); }
             continue;
@@ -95,6 +103,13 @@
     return w;
   };
 
+  // text inside a screen-reader-only box (1px, clipped) or a box pinned out of the flow
+  const srOnly = (e, stop) => { for (let a = e; a && a !== stop; a = a.parentElement) { const s = css(a), q = R(a); if (s.clip !== "auto" || /inset\(50%\)/.test(s.clipPath) || (/absolute|fixed/.test(s.position) && (q.width <= 2 || q.height <= 2))) return true; } return false; };
+  // words that break onto another line: one run of text with pieces on two lines, or a line-wrapping inline box
+  // (lines stacked on purpose, such as a big number above its unit in separate blocks, do not count)
+  const breaks = e => { const tw = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    for (let t; (t = tw.nextNode());) { if (!t.textContent.trim()) continue; rg.selectNodeContents(t); const qs = [...rg.getClientRects()].filter(q => q.width > 0.5); if (qs.some(q => Math.abs(q.top - qs[0].top) > 2)) return true; }
+    return [...e.querySelectorAll("*")].concat(e).some(x => css(x).display === "inline" && x.getClientRects().length > 1 && x.textContent.trim()); };
   // the width a label has: the inside of the block it sits in
   const roomOf = e => { let b = e; while (b.parentElement && /^inline$|^contents$/.test(css(b).display)) b = b.parentElement; const s = css(b);
     return R(b).width - num(s.paddingLeft) - num(s.paddingRight) - num(s.borderLeftWidth) - num(s.borderRightWidth); };
@@ -146,7 +161,7 @@
       if (rc.some(x => !x.c)) continue;
       const cr = rc.map(x => R(x.c));
       if (Math.max(...cr.map(q => q.height)) - Math.min(...cr.map(q => q.height)) > 1 || cr.some(q => q.height < 36 || q.height > innerHeight * 0.8 || q.width < 48)) continue;
-      const got = rc.map((x, i) => { const ink = inkOf(x.c), u = union(ink); return u && { ...x, cr: cr[i], ink, u, above: u.top - cr[i].top, below: cr[i].bottom - u.bottom, lines: linesOf(ink) }; });
+      const got = rc.map((x, i) => { const ink = inkOf(x.c, { inside: true }), u = union(ink); return u && { ...x, cr: cr[i], ink, u, above: u.top - cr[i].top, below: cr[i].bottom - u.bottom, lines: linesOf(ink) }; });
       if (got.some(x => !x)) continue;
       got.forEach(x => { x.imb = x.above - x.below; });
       row.cards = got; cards.push(...got);
@@ -185,22 +200,37 @@
       }
     }
     // a short label inside a card breaking onto two lines (1-2 words always; 3 words when the same label in a neighbour fits on one)
-    const labelsIn = c => [...c.c.querySelectorAll("*")].filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) && shown(e) && !/absolute|fixed/.test(css(e).position));
+    const labelsIn = c => [...c.c.querySelectorAll("*")].filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) && shown(e) && !/absolute|fixed/.test(css(e).position) && inkOf(e, { pics: false, boxes: false }).length && !srOnly(e, c.c));
     for (const c of cards) for (const e of labelsIn(c)) {
       const t = (e.innerText || "").trim().replace(/\s+/g, " "), words = t.split(" ").length;
       if (!t || words > 3 || t.length > 28 || was(e, "label-wraps")) continue;
-      const L = linesOf(inkOf(e, { pics: false, boxes: false })).length; if (L < 2) continue;
+      const L = linesOf(inkOf(e, { pics: false, boxes: false })).length; if (L < 2 || !breaks(e)) continue;
       const same = cards.filter(o => o !== c).map(o => [...o.c.querySelectorAll(e.localName)].find(x => sig(x) === sig(e))).filter(Boolean);
       if (words === 3 && !same.some(x => linesOf(inkOf(x, { pics: false, boxes: false })).length === 1)) continue;
       add("label-wraps", "your-call", e, `"${t}" breaks onto ${L} lines: it needs about ${Math.ceil(needOf(e))}px on one line and has ${Math.floor(roomOf(e))}px`, { need: Math.ceil(needOf(e)), room: Math.floor(roomOf(e)), lines: L });
     }
   }
 
+  // an icon beside two or more separate blocks of words stacked next to it (a number above its unit, a title above a
+  // note): it is meant to sit on the middle of the stack, not on one line
+  const blockOf = n => { let b = n.parentElement; while (b && /^(inline|contents)$/.test(css(b).display)) b = b.parentElement; return b; };
+  const stacked = (ic, r, w) => {
+    let scope = w.t.parentElement; while (scope && !scope.contains(ic)) scope = scope.parentElement;
+    if (!scope) return false;
+    const blocks = new Set(), tw = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+    for (let t; (t = tw.nextNode());) {
+      if (!t.textContent.trim() || srOnly(t.parentElement, scope) || !shown(t.parentElement)) continue;
+      rg.selectNodeContents(t);
+      for (const q of rg.getClientRects()) if (q.width > 0.5 && q.left >= r.right - 1 && q.left - r.right <= 40 && q.bottom > r.top && q.top < r.bottom) blocks.add(blockOf(t));
+    }
+    return blocks.size >= 2;
+  };
+
   // ---------- an icon off the middle of its words ----------
   // The middle of the capital letters, not of the text box: the box includes room above the capitals and below the baseline.
   for (const ic of document.querySelectorAll("svg, img")) {
     if (ic.ownerSVGElement || !shown(ic)) continue;
-    const r = R(ic); if (r.width < 8 || r.height < 8 || r.width > 40 || r.height > 40) continue;
+    const r = R(ic); if (r.width < 8 || r.height < 8 || r.width > 40 || r.height > 40 || r.width > r.height * 2.5) continue;   // a wide logo is not an icon
     // the words beside it: a neighbour node on the same line, going up while the icon sits alone in a wrapper
     let host = ic;
     for (let d = 0; d < 2 && host.parentElement; d++) {
@@ -220,11 +250,12 @@
       // words on more than one line after the icon (a list of rules with an icon each): the icon belongs on the first line
       const multi = qs.some(q => Math.abs(q.top - qs[0].top) > 1); if (multi && dir !== "nextSibling") continue;
       const q = dir === "nextSibling" ? qs[0] : qs[qs.length - 1], gap = dir === "nextSibling" ? q.left - r.right : r.left - q.right;
-      if (gap < -1 || gap > 20 || Math.min(q.bottom, r.bottom) - Math.max(q.top, r.top) <= 0) continue;
+      if (gap < -1 || gap > 28 || Math.min(q.bottom, r.bottom) - Math.max(q.top, r.top) <= 0) continue;
       if (t.parentElement.closest("[aria-hidden=true], [inert]")) continue;   // the words of a drawing
       near.push({ t, q, long: multi || t.textContent.trim().length > 30 });
     }
     const w = near.find(x => /[A-Z0-9]/.test(x.t.textContent)); if (!w) continue;   // no capitals or digits: nothing to centre on
+    if (stacked(ic, r, w)) continue;
     // font metrics, measured 50 times larger and scaled back (the browser rounds them to whole pixels). Checked against
     // screen pixels at 4x zoom: within about 0.5px, so 0.5-1px is only noted (info) and 1px or more is your-call.
     const s = css(w.t.parentElement), BIG = 50; tg.font = `${s.fontStyle} ${s.fontWeight} ${num(s.fontSize) * BIG}px ${s.fontFamily}`;
@@ -286,7 +317,7 @@
     if (!control && !chip) continue;
     const t = (e.innerText || "").trim().replace(/\s+/g, " ");
     if (!t || t.split(" ").length > 4 || t.length > 32) continue;
-    const L = linesOf(inkOf(e, { pics: false, boxes: false })).length; if (L < 2) continue;
+    const L = linesOf(inkOf(e, { pics: false, boxes: false })).length; if (L < 2 || !breaks(e)) continue;
     add("label-wraps", "your-call", e, `"${t}" breaks onto ${L} lines: it needs about ${Math.ceil(needOf(e))}px on one line and has ${Math.floor(roomOf(e))}px`, { need: Math.ceil(needOf(e)), room: Math.floor(roomOf(e)), lines: L });
   }
 
@@ -330,5 +361,153 @@
     }
   }
 
-  return { findings: out };
+  // ---------- the same card style much wider in one group than in the group next to it ----------
+  // (4 bonus packs 2 to a row at 300px while the 18 packs below sit 3 to a row at 190px, in the same column)
+  const inner = e => { const s = css(e), r = R(e); return { left: r.left + num(s.paddingLeft) + num(s.borderLeftWidth), w: r.width - num(s.paddingLeft) - num(s.paddingRight) - num(s.borderLeftWidth) - num(s.borderRightWidth) }; };
+  const flow = groups.filter(gr => gr.items.length >= 2 && (/grid/.test(gr.ps.display) || (/flex/.test(gr.ps.display) && /wrap/.test(gr.ps.flexWrap))) && cardOf(gr.items[0])
+      && !gr.p.closest("[aria-hidden=true]") && gr.items.every(it => R(it).width >= 100 && R(it).height >= 40 && (it.innerText || "").trim()))
+    .map(gr => { const rs = gr.items.map(R), ws = rs.map(q => q.width).sort((a, b) => a - b), tops = new Map();
+      rs.forEach(q => { const k = Math.round(q.top / 3); tops.set(k, (tops.get(k) || 0) + 1); });
+      return { ...gr, key: sig(gr.items[0]), w: ws[ws.length >> 1], per: Math.max(...tops.values()), box: inner(gr.p), top: Math.min(...rs.map(q => q.top)) }; });
+  const pairs0 = []; for (const a of flow) for (const b of flow) if (a !== b) pairs0.push([a, b]);
+  pairs0.sort(([a, b], [c, d]) => (a.p === b.p ? 0 : 1) - (c.p === d.p ? 0 : 1));   // groups in one grid first
+  for (const [a, b] of pairs0) {
+    if (a.items.some(it => was(it, "card-width-jump")) || was(a.p, "card-width-jump")) continue;
+    // the same family of card: the same tag sharing a class (bare tags match unrelated lists)
+    const ca = a.items[0], cb = b.items[0];
+    if (ca.localName !== cb.localName || ![...ca.classList].some(c => !STATE.test(c) && cb.classList.contains(c))) continue;
+    if ((a.p !== b.p && (a.p.contains(b.p) || b.p.contains(a.p))) || a.w < b.w * 1.35 || a.per >= b.per || a.per < 2) continue;
+    if (Math.abs(a.box.w - b.box.w) > Math.max(a.box.w, b.box.w) * 0.15 || Math.abs(a.box.left - b.box.left) > 40) continue;   // same column, same room
+    const at = a.p === b.p ? a.items[0] : a.p; if (was(at, "card-width-jump")) continue;
+    add("card-width-jump", "your-call", at, `these ${a.items.length} cards are ${Math.round(a.w)}px wide, ${a.per} to a row; the ${b.items.length} cards like them in the group ${b.top > a.top ? "below" : "above"} are ${Math.round(b.w)}px wide, ${b.per} to a row`,
+      { widthPx: Math.round(a.w), perRow: a.per, otherWidthPx: Math.round(b.w), otherPerRow: b.per });
+  }
+
+  // the same inside one grid: a run of rows whose cards are much wider than the rows around them (a group of 4 set
+  // 2 to a row among groups set 3 to a row)
+  for (const gr of flow) {
+    const rows = [];
+    for (const it of gr.items) { const q = R(it), row = rows.find(w => Math.abs(w.top - q.top) <= 3); if (row) row.ws.push(q.width); else rows.push({ top: q.top, ws: [q.width], first: it }); }
+    if (rows.length < 3) continue;
+    rows.forEach(w => { w.ws.sort((a, b) => a - b); w.w = w.ws[w.ws.length >> 1]; w.n = w.ws.length; });
+    const lo = Math.min(...rows.map(w => w.w)), wide = rows.filter(w => w.w >= lo * 1.35), thin = rows.filter(w => w.w < lo * 1.35);
+    const nWide = wide.reduce((s, w) => s + w.n, 0), nThin = thin.reduce((s, w) => s + w.n, 0);
+    if (!thin.length || nWide < 2 || nWide >= nThin || Math.max(...wide.map(w => w.n)) >= Math.max(...thin.map(w => w.n))) continue;   // a few stretched cards among the rest
+    const t = thin.sort((a, b) => b.n - a.n)[0], f = wide.sort((a, b) => a.top - b.top)[0];
+    if (was(f.first, "card-width-jump")) continue;
+    add("card-width-jump", "your-call", f.first, `${wide.reduce((s, w) => s + w.n, 0)} cards here are ${Math.round(f.w)}px wide, ${f.n} to a row, while the other cards of this style in the same grid are ${Math.round(t.w)}px wide, ${t.n} to a row`,
+      { widthPx: Math.round(f.w), perRow: f.n, otherWidthPx: Math.round(t.w), otherPerRow: t.n });
+  }
+
+  // ---------- horizontal divider lines: room on both sides, edge to edge or not, broken by a column gap ----------
+  const side = (st, k) => num(st[`border${k}Width`]) > 0 && st[`border${k}Style`] !== "none" && rgba(st[`border${k}Color`])[3] > 0.1;
+  // a box a person sees as a box: a fill, a shadow, or a frame on three sides or more (one line along an edge is a divider)
+  const framed = (e, st = css(e)) => st.boxShadow !== "none" || (st.backgroundImage !== "none" && !/text/.test(st.backgroundClip + st.webkitBackgroundClip))
+    || (() => { const c = rgba(st.backgroundColor); if (c[3] <= 0.1) return false; const b = behind(e); return c.slice(0, 3).some((v, i) => Math.abs(v - b[i]) > 6); })()
+    || ["Top", "Right", "Bottom", "Left"].filter(k => side(st, k)).length >= 3
+    || (st.outlineStyle !== "none" && num(st.outlineWidth) > 0 && rgba(st.outlineColor)[3] > 0.1);
+  const hl = [];
+  for (const e of document.querySelectorAll("body *")) {
+    if (e.closest("table, svg, nav, [aria-hidden=true]")) continue;   // table grids, drawings, menus
+    const st = css(e), r = R(e); if (r.width < 80 || st.position === "fixed") continue;
+    // a rule (hr) or a thin filled strip: 1-3px tall, so the usual "big enough to see" test would skip it
+    if ((e.localName === "hr" || (r.height <= 3 && rgba(st.backgroundColor)[3] > 0.1 && !e.textContent.trim())) && r.height > 0 && r.height <= 4) {
+      if (st.visibility !== "hidden" && +st.opacity > 0.05 && e.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) !== false) hl.push({ el: e, y: (r.top + r.bottom) / 2, x1: r.left, x2: r.right });
+      continue;
+    }
+    if (!shown(e, st)) continue;
+    if (side(st, "Left") || side(st, "Right") || framed(e, st) || e.matches("a, button, input, select, textarea, [role=button], [role=tab], label")) continue;
+    if (side(st, "Top")) hl.push({ el: e, y: r.top + num(st.borderTopWidth) / 2, x1: r.left, x2: r.right, edge: "top" });
+    // a line under a heading is the heading's own underline, not a divider between two things
+    if (side(st, "Bottom") && !e.matches("h1, h2, h3, h4, h5, h6") && !e.querySelector("h1, h2, h3, h4, h5, h6")) hl.push({ el: e, y: r.bottom - num(st.borderBottomWidth) / 2, x1: r.left, x2: r.right, edge: "bottom" });
+  }
+  const lines = hl.filter((l, i) => !hl.slice(0, i).some(m => Math.abs(m.y - l.y) <= 1.5 && Math.min(m.x2, l.x2) - Math.max(m.x1, l.x1) > 0.8 * (l.x2 - l.x1)));
+  // the letters of a line of words: from the top of its tallest letter to the bottom of its lowest (font metrics)
+  const glyph = q => {
+    if (q.kind !== "text") return q;
+    const st = css(q.node.parentElement), t = q.node.textContent.trim(); tg.font = `${st.fontStyle} ${st.fontWeight} ${num(st.fontSize) * 50}px ${st.fontFamily}`;
+    const m = tg.measureText(t), h = m.fontBoundingBoxAscent + m.fontBoundingBoxDescent; if (!h || !m.actualBoundingBoxAscent) return q;
+    const k = q.height / h, base = q.top + m.fontBoundingBoxAscent * k;
+    return { ...q, top: base - m.actualBoundingBoxAscent * k, bottom: base + m.actualBoundingBoxDescent * k };
+  };
+  const what = q => q.kind === "text" ? `"${q.node.textContent.trim().replace(/\s+/g, " ").slice(0, 30)}"` : q.kind === "pic" ? "a picture" : __um.label(q.node).split(" > ").pop();
+  // the line that opens or closes a list (top of the first row, bottom of the last) with the far side outside the list
+  const listEdge = (l, up, dn) => {
+    const p = l.el.parentElement; if (!p || l.el.localName === "hr") return false;
+    const kids = [...p.children].filter(k => shown(k)), out = q => !p.contains(q.node);
+    return (kids[0] === l.el && Math.abs(l.y - R(l.el).top) < 3 && out(up)) || (kids[kids.length - 1] === l.el && Math.abs(l.y - R(l.el).bottom) < 3 && out(dn));
+  };
+  const inCards = [];
+  for (const l of lines) {
+    let card = null;
+    for (let a = l.el.parentElement; a && a !== document.body; a = a.parentElement) {
+      const q = R(a); if (q.left <= l.x1 + 1 && q.right >= l.x2 - 1 && q.top < l.y && q.bottom > l.y && framed(a)) { card = a; break; }
+    }
+    // a page-sized panel, a full-width band or a page footer or header is not a card
+    if (card && (R(card).height > innerHeight * 3 || R(card).width >= innerWidth - 2 || card.closest("footer, header, [role=contentinfo], [role=banner]"))) card = null;
+    if (card) { const cs = css(card), cq = R(card), ins = [l.x1 - (cq.left + num(cs.borderLeftWidth)), (cq.right - num(cs.borderRightWidth)) - l.x2]; inCards.push({ ...l, card, ins, full: ins[0] <= 1.5 && ins[1] <= 1.5 }); }
+    // room on both sides of the line, to the nearest words (their letters, not their line box), picture or box above
+    // and below it, inside its card or else inside the nearest box that reaches 30px past it both ways
+    let box = null;
+    for (let a = l.el.parentElement; !box && a && a !== document.body; a = a.parentElement) { const q = R(a); if (q.top < l.y - 30 && q.bottom > l.y + 30) box = q.height <= innerHeight * 3 ? a : document.body; }
+    if (!box || box === document.body) continue;
+    const near = inkOf(box).filter(q => q.right > l.x1 + 2 && q.left < l.x2 - 2 && q.width >= 2 && q.height >= 2 && q.node !== l.el && (q.kind !== "box" || (framed(q.node) && !(q.top < l.y - 1 && q.bottom > l.y + 1)))).map(glyph);
+    const up = near.filter(q => q.bottom <= l.y + 0.5).sort((a, b) => b.bottom - a.bottom)[0], dn = near.filter(q => q.top >= l.y - 0.5).sort((a, b) => a.top - b.top)[0];
+    if (!up || !dn) continue;
+    const above = l.y - up.bottom, below = dn.top - l.y, lo = Math.min(above, below), hi = Math.max(above, below);
+    if (hi > 160 || was(l.el, "divider-spacing")) continue;
+    // stuck: the near side is 2 to 8px away, outside the line's own box (a line touching a box is that box's edge;
+    // a box's own padding is its own business)
+    const tight = lo === above ? up : dn;
+    if (lo >= 2 && lo < 8 && hi >= 1.8 * lo && hi - lo >= 6 && !(l.edge && l.el.contains(tight.node)))
+      add("divider-spacing", "your-call", l.el, `the line is only ${px(lo)} from ${what(lo === above ? up : dn)} ${lo === above ? "above" : "below"} it, and ${px(hi)} from ${what(lo === above ? dn : up)} ${lo === above ? "below" : "above"}: it looks stuck to one side`, { abovePx: r1(above), belowPx: r1(below) });
+    // uneven: only inside a card, where both sides belong together (page footers and section breaks often keep more
+    // room above the line on purpose)
+    else if (card && lo >= 8 && hi - lo >= 6 && hi >= 1.3 * lo && !listEdge(l, up, dn))
+      add("divider-spacing", "your-call", l.el, `uneven space around the line: ${px(above)} above it (under ${what(up)}) and ${px(below)} below it (over ${what(dn)})`, { abovePx: r1(above), belowPx: r1(below) });
+  }
+  // lines in cards: running edge to edge, or stopping at the card's padding. One style on a page is consistent; two
+  // styles are reported once, on the first line of the less common style
+  const fullL = inCards.filter(l => l.full), shortL = inCards.filter(l => !l.full && l.ins[0] >= 4 && l.ins[1] >= 4);
+  const desc = l => `${__um.label(l.card).split(" > ").pop()}`;
+  if (fullL.length && shortL.length) {
+    const odd = fullL.length <= shortL.length ? fullL : shortL, l = odd[0];
+    add("line-styles-mixed", "your-call", l.el, `lines inside cards use two styles on this page: ${shortL.length} stop at the card's padding and ${fullL.length} run edge to edge. This one ${l.full ? "runs edge to edge" : `stops ${px(l.ins[0])} and ${px(l.ins[1])} short`} (in ${desc(l)})`, { inset: shortL.length, full: fullL.length });
+  } else if (shortL.length) add("line-styles-mixed", "info", shortL[0].el, `all ${shortL.length} line(s) inside cards stop at the card's padding (${px(shortL[0].ins[0])} short on each side here); consistent, and edge to edge is the other common style`, { inset: shortL.length });
+  // row lines of a list set in two columns: each stops at the gap between the columns, and reads as a broken line
+  const long = lines.filter(l => l.x2 - l.x1 >= 120), pairs = new Map();
+  for (const a of long) for (const b of long) {
+    const gap = b.x1 - a.x2, la = a.x2 - a.x1, lb = b.x2 - b.x1;
+    if (gap < 12 || gap > 160 || Math.abs(a.y - b.y) > 1.5 || Math.abs(la - lb) > 0.3 * Math.max(la, lb)) continue;
+    const k = [a.x1, a.x2, b.x1, b.x2].map(Math.round).join(","); if (!pairs.has(k)) pairs.set(k, { a, b, gap, n: 0 }); pairs.get(k).n++;
+  }
+  for (const { a, b, gap, n } of pairs.values()) {
+    if (n < 3) continue;
+    let p = a.el.parentElement; while (p && !p.contains(b.el)) p = p.parentElement;
+    if (!p || was(p, "row-lines-split")) continue;
+    add("row-lines-split", "your-call", p, `${n} row lines run in two side-by-side columns and each one stops at the ${px(gap)} gap between them, so they read as broken lines`, { rows: n, gapPx: r1(gap) });
+  }
+
+  return { findings: out, heads: headGaps() };
+
+  // the space between each heading and the first thing under it; layout.mjs compares it across sizes
+  function headGaps() {
+    const res = [];
+    for (const h of document.querySelectorAll("h1, h2, h3, h4, [role=heading]")) {
+      const st = css(h); if (!shown(h, st) || /absolute|fixed/.test(st.position) || h.closest("nav, [aria-hidden=true]")) continue;
+      const ht = inkOf(h, { pics: false, boxes: false }); if (!ht.length) continue;
+      const hb = Math.max(...ht.map(q => q.bottom)), hx = union(ht);
+      let nx = null;
+      for (let e = h, d = 0; e && e !== document.body && d < 3 && !nx; e = e.parentElement, d++) {
+        for (let n = e.nextElementSibling; n && !nx; n = n.nextElementSibling) {
+          const ns = css(n); if (!shown(n, ns) || /absolute|fixed/.test(ns.position)) continue;
+          const ink = inkOf(n), u = union(ink); if (u) nx = { ...u, text: ink.some(q => q.top <= u.top + 4 && q.kind === "text" && num(css(q.node.parentElement).fontSize) <= 20) };
+        }
+      }
+      if (!nx || !nx.text || nx.top < hb - 1 || nx.right < hx.left || nx.left > hx.right) continue;   // no words under it, or the next thing sits beside it
+      const gap = nx.top - hb; if (gap > 200) continue;
+      res.push({ path: __um.path(h), label: __um.label(h), text: __um.txt(h).slice(0, 40), gap: r1(gap), fs: num(st.fontSize) });
+    }
+    return res;
+  }
 })()

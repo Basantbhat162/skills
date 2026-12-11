@@ -64,6 +64,10 @@ Write the verdict, the reason, and the evidence (a screenshot path, numbers, or 
 - A sticky panel that scrolls inside itself (`overflow: auto` with a set height): every part of it can be reached.
 - A jump target with `scroll-margin-top`, or a header that hides when you scroll down: the heading ends up in view.
 - A load jump inside a slot that keeps its size (a reserved box for a late image or price): only content outside the slot moving counts.
+- A line with more room above than below at the bottom of a page or section (a footer's last bar): often on purpose. Inside a card, both sides belong together and should match.
+- A heading's own underline sitting close to the heading.
+- Cards set wider on purpose: one feature card across a row, or a group the owner asked to show fewer to a row. Ask before calling it a bug.
+- A heading with more room on a computer because a big picture or a grid of numbers follows it, not its text.
 
 **Timing**
 - Smooth scrolling still moving when something was measured.

@@ -121,6 +121,37 @@
       "check": "layout-shift",
       "id": "bug-shifted",
       "lane": "proven"
+    },
+    {
+      "check": "divider-spacing",
+      "id": "bug-cramped-line",
+      "lane": "your-call"
+    },
+    {
+      "check": "divider-spacing",
+      "id": "bug-uneven-line",
+      "lane": "your-call"
+    },
+    {
+      "check": "line-styles-mixed",
+      "id": "bug-mixed-line",
+      "lane": "your-call",
+      "why": "the one line in a card running edge to edge where every other card's line stops at the padding"
+    },
+    {
+      "check": "row-lines-split",
+      "id": "bug-split-lines",
+      "lane": "your-call"
+    },
+    {
+      "check": "card-width-jump",
+      "id": "bug-wide-card",
+      "lane": "your-call"
+    },
+    {
+      "check": "heading-gap-grows",
+      "id": "bug-heading-gap",
+      "lane": "your-call"
     }
   ],
   "alsoAllowed": [
@@ -196,6 +227,31 @@
       "check": "icon-off-centre",
       "id": "ok-list-icon",
       "why": "a list icon held on the middle of its first line"
+    },
+    {
+      "check": "divider-spacing",
+      "id": "ok-even-line",
+      "why": "the same line with 16px above and below"
+    },
+    {
+      "check": "divider-spacing",
+      "id": "ok-heading-rule",
+      "why": "a heading's own underline"
+    },
+    {
+      "check": "row-lines-split",
+      "id": "ok-one-column",
+      "why": "a one-column list with full lines"
+    },
+    {
+      "check": "card-width-jump",
+      "id": "ok-featured-card",
+      "why": "one feature card across the row"
+    },
+    {
+      "check": "heading-gap-grows",
+      "id": "ok-heading-scaled",
+      "why": "the gap grows with the heading's size"
     }
   ]
 }

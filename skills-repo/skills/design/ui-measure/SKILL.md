@@ -117,8 +117,13 @@ All measured, all your-call unless marked proven: the numbers are exact, but whe
 | `dividers-misaligned` | Stacked rows of the same style (a table built from boxes, a spec list) whose column dividers do not line up. | more than 1px apart |
 | `sticky-taller-than-window` | A sticky panel taller than the window. Proven when a control in it can never be reached; your-call when only text is cut. | taller than the window |
 | `jump-lands-under-bar` (proven) | Clicks up to 8 in-page `#` links and checks that the first line of the target is not under the top bar. | the heading lands under the bar |
+| `card-width-jump` | Cards of one family (same tag, a shared class) in the same column: a few set much wider than the rest (4 packs 2 to a row at 322px among packs 3 to a row at 212px). | 1.35 times wider, fewer to a row |
+| `divider-spacing` | The space on both sides of a horizontal line, to the letters (not the line box) of the words, or the edge of the box, above and below it. | stuck: 2 to 8px on one side and much more on the other; uneven (inside a card only): 6px and 1.3 times more on one side |
+| `line-styles-mixed` | Lines inside cards: running edge to edge, or stopping at the card's padding. Reported once, on the less common style. One style on the page is only noted (info). | both styles on one page |
+| `row-lines-split` | Row lines of a list set in two columns, each stopping at the gap between the columns. | 3 rows or more |
+| `heading-gap-grows` | The space between a heading and its text on a phone (390) against a computer (1366), allowing for the heading's own growth. Catches a spacing fix made for one size only. | 12px more and 1.6 times bigger, while the heading grows much less |
 
-What these do not do: judge whether a gap is too big, whether an icon matches the others in style, or whether a button looks faded. Look at the screenshots for those (see find-position).
+What these do not do: judge whether a gap is the right size in itself, whether an icon matches the others in style, whether a picture looks fake, or whether a button looks faded. Look at the screenshots for those (see find-position).
 
 ## Already filtered out
 
@@ -144,7 +149,15 @@ These are not reported:
 - headline-size words (over 20px) that wrap, and words running in a sentence that wrap because they start mid-line;
 - gradient-filled words (they have a background but no box);
 - dividers drawn as the full frame of a box (only a line down one side counts as a column divider);
-- a sticky panel that scrolls inside itself, and jump targets that leave room for the header (`scroll-margin-top`).
+- a sticky panel that scrolls inside itself, and jump targets that leave room for the header (`scroll-margin-top`);
+- the line under a heading (its own underline), a line touching a box (that box's edge), and a box's own padding;
+- uneven space around a line outside a card (page footers and section breaks often keep more room above on purpose), and around the line that opens or closes a list;
+- the answers inside a closed `<details>`, and screen-reader-only text, when measuring what a person sees;
+- an icon beside two stacked lines (a number above its unit, a title above a note), and wide logos (not icons);
+- one feature card spanning a whole row, and cards inside drawings marked `aria-hidden`;
+- a heading followed by a picture or a big number rather than its text.
+
+An outline (`outline: 1px solid`) counts as a visible edge, like a border.
 
 The `disprove` skill holds the full list of look-alikes to check by hand.
 

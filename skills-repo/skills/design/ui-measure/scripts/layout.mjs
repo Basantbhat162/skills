@@ -13,7 +13,7 @@ import { HERE, LAYOUT_WIDTHS, args, list, targetUrl, outDir, save, launch, openP
 const AUDIT = fs.readFileSync(path.join(HERE, "vendor", "uiaudit.js"), "utf8");
 const POSITION = fs.readFileSync(path.join(HERE, "position.js"), "utf8");
 // checks whose details differ per width by a number: one finding per kind of element, with each width's numbers kept
-const BY_ELEMENT = new Set(["card-off-centre", "row-extra-line", "grid-orphan", "icon-off-centre", "button-inset", "label-wraps", "placeholder-cut", "dividers-misaligned", "sticky-taller-than-window", "jump-lands-under-bar"]);
+const BY_ELEMENT = new Set(["card-width-jump", "divider-spacing", "line-styles-mixed", "row-lines-split", "heading-gap-grows", "card-off-centre", "row-extra-line", "grid-orphan", "icon-off-centre", "button-inset", "label-wraps", "placeholder-cut", "dividers-misaligned", "sticky-taller-than-window", "jump-lands-under-bar"]);
 const LANE = {
   "page-overflow-x": "proven", "element-off-viewport": "proven", "text-clipped": "proven", "text-clipped-vertically": "your-call",   // excerpts and "read more" boxes cut text on purpose
   "text-overlap": "proven", "text-spills-box": "proven", "control-spills-card": "proven", "image-distorted": "proven",
@@ -234,7 +234,7 @@ const askedAgain = new Set();
 // ---------- one width, fresh page ----------
 export async function layoutAt(browser, url, dev, opts = {}) {
   const { ctx, page, log } = await openPage(browser, url, dev, opts);
-  const raw = [];
+  const raw = []; let heads = [];
   try {
     // a page wider than the phone: the browser zooms out to fit it, and everything looks smaller
     const zoom = await page.evaluate(w => ({ inner: innerWidth, scroll: document.documentElement.scrollWidth, w }), dev.w);
@@ -263,7 +263,9 @@ export async function layoutAt(browser, url, dev, opts = {}) {
       raw.push({ check: f.check, lane: LANE[f.check] || "your-call", path: f.path, label: f.sel, detail: f.detail, source: "pushbuild" });
     for (const fn of [PAGE_ENDS, BAR_CLASH, STICKY_UNDER, STICKY_TALL, EDGE_MISMATCH, NOTICES]) for (const f of await page.evaluate(fn)) raw.push({ lane: "proven", ...f, source: "ui-measure" });
     await page.evaluate(() => __um.jump(0));
-    for (const f of (await page.evaluate(POSITION)).findings) raw.push({ ...f, source: "ui-measure" });
+    const pos = await page.evaluate(POSITION);
+    for (const f of pos.findings) raw.push({ ...f, source: "ui-measure" });
+    heads = pos.heads || [];
     if (opts.shotsDir) {
       await page.evaluate(() => __um.jump(0));
       await page.screenshot({ path: path.join(opts.shotsDir, `${dev.name}-top.png`) });
@@ -291,7 +293,7 @@ export async function layoutAt(browser, url, dev, opts = {}) {
       if (want) await proofShot(page, want[1], f.path, f.scrollY);
     }
   } finally { await ctx.close(); }
-  return { raw: raw.map(f => ({ ...f, where: dev.name, key: `${f.check}|${f.path}` })), log };
+  return { raw: raw.map(f => ({ ...f, where: dev.name, key: `${f.check}|${f.path}` })), log, heads };
 }
 
 function assetFindings(logs, pageUrl) {
@@ -314,6 +316,26 @@ function assetFindings(logs, pageUrl) {
         label: e.url.split("?")[0].split("/").slice(-2).join("/"), detail: `${e.type} failed (${e.error}): ${e.url}${demo ? " — only because the page was opened as a file; check it on the live site" : ""}`, where: "all", source: "network" }); }
     for (const m of log.pageErrors) { const k = "js|" + m; if (seen.has(k)) continue; seen.add(k);
       out.push({ check: "js-error", lane: "info", key: k, label: "page script", detail: m, where: "all", source: "console" }); }
+  }
+  return out;
+}
+
+// ---------- a heading much farther from its text on a computer than on a phone ----------
+// A gap fixed at one size only (a phone-only rule) shows up as the same heading floating far above its words on a
+// computer. Compared per state: the phone size nearest 390 against the computer size nearest 1366.
+function headingGaps(heads) {
+  const out = [], byState = new Map();
+  for (const v of heads.values()) { if (!byState.has(v.state)) byState.set(v.state, []); byState.get(v.state).push(v); }
+  for (const runs of byState.values()) {
+    const near = (lo, hi, aim) => runs.filter(v => v.dev.w >= lo && v.dev.w <= hi).sort((a, b) => Math.abs(a.dev.w - aim) - Math.abs(b.dev.w - aim) || b.dev.h - a.dev.h)[0];
+    const ph = near(320, 480, 390), pc = near(1000, 1600, 1366); if (!ph || !pc) continue;
+    for (const c of pc.list) {
+      const p = ph.list.find(x => x.path === c.path); if (!p || p.gap < 0 || c.gap < 0) continue;
+      if (c.gap >= p.gap + 12 && c.gap >= 1.6 * Math.max(p.gap, 1) && c.gap / c.fs >= 1.4 * (Math.max(p.gap, 1) / p.fs))
+        out.push({ check: "heading-gap-grows", lane: "your-call", path: c.path, label: c.label, text: c.text, where: pc.dev.name, key: `heading-gap-grows|${c.path}`, source: "ui-measure",
+          detail: `"${c.text}" sits ${c.gap}px above its text at ${pc.dev.w}px wide but ${p.gap}px at ${ph.dev.w}px: the space grows ${(c.gap / Math.max(p.gap, 1)).toFixed(1)} times while the heading grows ${(c.fs / p.fs).toFixed(1)} times (a spacing fix made for phones only?)`,
+          nums: { computerGap: c.gap, phoneGap: p.gap } });
+    }
   }
   return out;
 }
@@ -375,12 +397,13 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     // every state is measured at every size; a run is one size in one state
     const runs = states.flatMap(st => devs.map(d => ({ dev: { ...d, name: d.name + (st.name ? "@" + st.name : "") }, state: st })));
     const opts = { hide, shotsDir, dark: !!a.dark };
-    const raw = [], logs = [];
+    const raw = [], logs = [], heads = new Map();
     for (const run of runs) {
       const r = await layoutAt(browser, url, run.dev, { ...opts, state: run.state.steps });
-      raw.push(...r.raw); logs.push(r.log);
+      raw.push(...r.raw); logs.push(r.log); heads.set(run.dev.name, { dev: run.dev, state: run.state.name, list: r.heads });
       console.log(`${run.dev.name}: ${r.raw.filter(f => f.lane === "proven").length} proven-candidates, ${r.raw.filter(f => f.lane === "your-call").length} your-call`);
     }
+    raw.push(...headingGaps(heads));
     // "your call" items repeat per element (every price label at 11px): one finding per kind of element and value
     const plain = l => String(l).replace(/:nth-(of-type|child)\(\d+\)/g, "");
     for (const f of raw) {

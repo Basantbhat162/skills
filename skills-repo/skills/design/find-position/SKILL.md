@@ -32,13 +32,12 @@ This skill uses the `ui-measure` skill's scripts. Load `ui-measure` first. `UM` 
    - one size each side of every layout change you notice;
    - every state.
 
-   Compare them with your prediction. Look at the whole page, not only the part someone asked about. Look hardest for what the scripts cannot judge:
+   Compare them with your prediction. Look at the whole page, not only the part someone asked about. The script already measures line spacing, mixed line styles, stretched cards, split list lines and heading gaps; check its findings on the screenshot. Look hardest for what the scripts cannot judge:
    - balance by eye: a button jammed against an edge, uneven gaps around a pill, an icon that looks low even though it measures fine;
    - corners: a rounded button in a square bar, or the other way round;
    - columns and edges that look out of line, and an icon above a text block that does not start at the text's left edge;
-   - divider lines: some running edge to edge and others stopping at the padding on the same page, lines broken by a column gap, a line jammed right under the cards above it;
    - headings: a title that sits closer to the section above than to its own text;
-   - cards in one group much wider than the cards in the group next to it, especially at tablet widths;
+   - a box behind an icon that looks fake, and icons that don't match each other in style;
    - a spacing fix made at one size only: check the same part at phone, tablet and computer;
    - empty space that looks unplanned.
 
@@ -60,7 +59,8 @@ This skill uses the `ui-measure` skill's scripts. Load `ui-measure` first. `UM` 
    - **your call** (the numbers are true, but whether it matters is taste):
      - a card or icon off centre, uneven gaps around a button, a radius that doesn't match;
      - a label that wraps, a card alone on its row, a row made taller by one card's extra line;
-     - dividers or edges out of line;
+     - dividers or edges out of line; a line stuck to one side or with uneven space; lines in cards using two styles; list lines broken by a column gap;
+     - a few cards stretched much wider than the rest; a heading much farther from its text on a computer than on a phone;
      - small text, small tap targets, spacing that differs.
 6. **Write `position.md`** in the run folder. Use one table row per finding:
    - ID (P1, P2, ...) and lane;

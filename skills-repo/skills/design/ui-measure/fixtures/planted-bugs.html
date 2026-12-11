@@ -62,6 +62,28 @@
   .ilist li { display: flex; align-items: flex-start; gap: 8px; font: 15px/1.8 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 6px 0; }
   .ilist svg { flex: none; }
   .ilist .lic { flex: none; height: 1lh; display: flex; align-items: center; }
+  .sp-card { border: 1px solid #ccc; border-radius: 12px; padding: 16px; max-width: 420px; box-sizing: border-box; margin: 12px 0; }
+  .sp-card h3 { margin: 0; font-size: 18px; line-height: 1.3; }
+  .sp-card p { margin: 0; }
+  .sp-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .sp-tile { border: 1px solid #ccc; border-radius: 8px; padding: 10px; }
+  .sp-step { border-top: 1px solid #ccc; margin-top: 4px; padding-top: 16px; }
+  .sp-step.even { margin-top: 16px; }
+  .sp-next { border-top: 1px solid #ccc; margin-top: 28px; padding-top: 12px; }
+  .sp-in { border-top: 1px solid #ccc; margin-top: 12px; padding-top: 12px; }
+  .sp-full { border: 0; border-top: 1px solid #ccc; margin: 12px -16px; }
+  .sp-uline { border-bottom: 1px solid #ccc; padding-bottom: 4px; margin: 0 0 12px !important; }
+  .faq2, .faq1 { list-style: none; padding: 0; margin: 12px 0; }
+  .faq2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 56px; max-width: 900px; }
+  .faq1 { max-width: 420px; }
+  .faq2 li, .faq1 li { border-top: 1px solid #ddd; padding: 12px 0; }
+  .wc-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; max-width: 480px; margin: 12px 0; }
+  .wc { grid-column: span 2; border: 1px solid #ccc; border-radius: 8px; padding: 10px; }
+  .wc.wide { grid-column: span 3; }
+  .wc.feature { grid-column: 1 / -1; }
+  .hg { font-size: 22px; line-height: 1.25; margin: 16px 0 12px; }
+  .hg.scaled { font-size: clamp(20px, 1.2rem + 1vw, 30px); margin-bottom: 0.6em; }
+  @media (min-width: 1000px) { .hg.phone-fix { margin-bottom: 44px; } }
   .dock { display: flex; align-items: center; justify-content: space-between; gap: 8px; max-width: 360px; height: 60px; box-sizing: border-box; padding: 0 8px 0 12px; border-radius: 18px; background: #f2f4ff; margin: 12px 0; }
   .dock button { height: 44px; border-radius: 13px; background: #06f; color: #fff; border: 0; padding: 0 16px; }
   .dock.pill { border-radius: 30px; }
@@ -242,6 +264,26 @@
   <div class="field"><input id="ok-phone" type="tel" placeholder="Phone" aria-label="Phone"><button id="bug-field-btn" type="button" onclick="this.textContent = 'Sent'">Verify</button></div>
   <!-- a two-word button label breaking onto two lines; a long sentence-like label may wrap -->
   <div class="mini"><button id="bug-label-wrap" type="button" onclick="this.textContent = 'Chosen'">Yearly plans</button><button id="ok-long-label" type="button" onclick="this.textContent = 'Opened'">Read the full delivery and refund rules</button></div>
+  <!-- spacing: a line stuck 4px under the boxes above it, a line with 28px above and 12px below, one line running edge to
+       edge where every other line in a card stops at the padding; and lines that are fine -->
+  <div class="sp-card"><div class="sp-tiles"><div class="sp-tile">Monthly</div><div class="sp-tile">Yearly</div></div>
+    <div class="sp-step" id="bug-cramped-line"><h3>Review and pay</h3><p>No plan chosen yet</p></div></div>
+  <div class="sp-card"><div class="sp-tiles"><div class="sp-tile">Monthly</div><div class="sp-tile">Yearly</div></div>
+    <div class="sp-step even" id="ok-even-line"><h3>Review and pay</h3><p>No plan chosen yet</p></div></div>
+  <div class="sp-card"><p>Where do I find my order number?</p><div class="sp-next" id="bug-uneven-line"><h3>Contact details</h3></div></div>
+  <div class="sp-card"><h3 class="sp-uline" id="ok-heading-rule">Delivery</h3><p>Most orders arrive in five minutes.</p>
+    <div class="sp-in" id="ok-inset-line"><p>Refunds go back to the card you paid with.</p></div></div>
+  <div class="sp-card"><p>Pay by card or bank transfer.</p><hr class="sp-full" id="bug-mixed-line"><p>Every payment is encrypted.</p></div>
+  <!-- row lines of a two-column list break at the gap between the columns; a one-column list is fine -->
+  <ul class="faq2" id="bug-split-lines"><li>How do I pay?</li><li>Can I get a refund?</li><li>When will it arrive?</li><li>Is it safe?</li><li>Can I change my order?</li><li>How do I get help?</li></ul>
+  <ul class="faq1" id="ok-one-column"><li>How do I pay?</li><li>Can I get a refund?</li><li>When will it arrive?</li></ul>
+  <!-- two cards stretched wider than the six around them in the same grid; one feature card across the row is fine -->
+  <div class="wc-grid"><div class="wc">Basic</div><div class="wc">Plus</div><div class="wc">Pro</div><div class="wc">Team</div><div class="wc">Studio</div><div class="wc">School</div>
+    <div class="wc wide" id="bug-wide-card">Family</div><div class="wc wide">Business</div></div>
+  <div class="wc-grid"><div class="wc feature" id="ok-featured-card">All plans include support</div><div class="wc">Basic</div><div class="wc">Plus</div><div class="wc">Pro</div></div>
+  <!-- a heading whose gap to its text was fixed for phones only (44px on computers), and one that grows with its size -->
+  <h2 class="hg phone-fix" id="bug-heading-gap">Plans, explained</h2><p>Every plan can be changed or cancelled at any time.</p>
+  <h2 class="hg scaled" id="ok-heading-scaled">Payments, explained</h2><p>Every payment is checked before the order is sent.</p>
   <!-- a field hint too long for its field, and one that fits -->
   <input id="bug-placeholder-cut" class="hint" type="text" placeholder="Enter your order number (8 to 10 digits)" aria-label="Order number">
   <input id="ok-placeholder" class="hint" type="text" placeholder="Order no." aria-label="Order number again">
