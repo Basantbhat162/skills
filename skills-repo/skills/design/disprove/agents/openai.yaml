@@ -1,0 +1,5 @@
+interface:
+  display_name: "Disprove"
+  short_description: "Re-check UI findings and throw out false alarms before reporting"
+policy:
+  allow_implicit_invocation: true

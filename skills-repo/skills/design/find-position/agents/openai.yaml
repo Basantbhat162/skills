@@ -1,0 +1,5 @@
+interface:
+  display_name: "Find Position"
+  short_description: "Find overlap, cut-off text, sticky bars covering content, misalignment"
+policy:
+  allow_implicit_invocation: true
