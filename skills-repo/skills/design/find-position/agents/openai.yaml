@@ -1,5 +1,5 @@
 interface:
   display_name: "Find Position"
-  short_description: "Find overlap, cut-off text, sticky bars covering content, misalignment"
+  short_description: "Measure layout, spacing, clipping and scroll reachability"
 policy:
   allow_implicit_invocation: true

@@ -1,5 +1,5 @@
 interface:
   display_name: "Disprove"
-  short_description: "Re-check UI findings and throw out false alarms before reporting"
+  short_description: "Challenge each reported UI issue with fresh evidence"
 policy:
   allow_implicit_invocation: true

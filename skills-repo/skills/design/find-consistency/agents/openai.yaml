@@ -1,0 +1,5 @@
+interface:
+  display_name: "Find Consistency"
+  short_description: "Compare like components and locate visual outliers"
+policy:
+  allow_implicit_invocation: true

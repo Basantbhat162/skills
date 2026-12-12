@@ -1,5 +1,5 @@
 interface:
   display_name: "UI Measure"
-  short_description: "Measure a page in a real browser: overlap, sticky bars, dead taps, focus"
+  short_description: "Run browser checks and retain evidence per attempt"
 policy:
   allow_implicit_invocation: true

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Control coverage</title>
+<style> a,button {display:block; width:150px; height:32px} </style>
+<body>
+<script>
+for(let i=1;i<=80;i++){
+  const a=document.createElement("a");
+  a.href="ignored.html"; a.textContent="Link "+i; document.body.append(a);
+}
+</script>
+<button id="last">Last control</button>
+<button id="slow" onclick="setTimeout(()=>this.textContent='Ready',1500)">Wait</button>
+<div style="height:10000px"></div>
+<p>End of page</p>
+</body>
+</html>

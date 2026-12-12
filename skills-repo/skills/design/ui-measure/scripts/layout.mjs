@@ -8,12 +8,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { HERE, LAYOUT_WIDTHS, args, list, targetUrl, outDir, save, launch, openPage, widthDevice, sizeDevice, proofShot, group, readStates } from "./lib.mjs";
+import { HERE, LAYOUT_WIDTHS, args, list, targetUrl, outDir, save, launch, openPage, widthDevice, sizeDevice, proofShot, group, readStates, controlled, capturePage, evidence } from "./lib.mjs";
 
 const AUDIT = fs.readFileSync(path.join(HERE, "vendor", "uiaudit.js"), "utf8");
 const POSITION = fs.readFileSync(path.join(HERE, "position.js"), "utf8");
-// checks whose details differ per width by a number: one finding per kind of element, with each width's numbers kept
-const BY_ELEMENT = new Set(["card-width-jump", "divider-spacing", "line-styles-mixed", "row-lines-split", "heading-gap-grows", "card-off-centre", "row-extra-line", "grid-orphan", "icon-off-centre", "button-inset", "label-wraps", "placeholder-cut", "dividers-misaligned", "sticky-taller-than-window", "jump-lands-under-bar"]);
 const LANE = {
   "page-overflow-x": "proven", "element-off-viewport": "proven", "text-clipped": "proven", "text-clipped-vertically": "your-call",   // excerpts and "read more" boxes cut text on purpose
   "text-overlap": "proven", "text-spills-box": "proven", "control-spills-card": "proven", "image-distorted": "proven",
@@ -105,7 +103,7 @@ const STICKY_UNDER = () => {
         if (above < 2) continue;
         if (sr.height > H - hr.bottom) continue;   // too tall to fit below the header: sliding under it is by design
         const hidden = [...s.querySelectorAll("*")].filter(e => { const q = e.getBoundingClientRect(); return q.height > 4 && q.top < hr.bottom - 2 && [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()); }).map(__um.txt).filter(Boolean).slice(0, 4);
-        found = { check: "sticky-under-header", path: __um.path(s), label: __um.label(s), text: __um.txt(s).slice(0, 50), scrollY: Math.round(scrollY),
+        found = { check: "sticky-under-header", lane: hidden.length?"proven":"your-call", path: __um.path(s), label: __um.label(s), text: __um.txt(s).slice(0, 50), scrollY: Math.round(scrollY),
           detail: `sticks at top ${Math.round(topPx)}px but ${__um.label(hd)} is ${Math.round(hr.bottom)}px tall and on top: ${Math.round(oy)}px hidden${hidden.length ? ` (${hidden.map(t => `"${t.slice(0, 30)}"`).join(", ")})` : ""}`,
           nums: { stickyTop: Math.round(topPx), headerBottom: Math.round(hr.bottom), hiddenPx: Math.round(oy) } };
         break;
@@ -144,7 +142,15 @@ const STICKY_TALL = () => {
     const lost = [...e.querySelectorAll("*")].filter(x => __um.visible(x) && x.getBoundingClientRect().bottom > H + 1 && (isCtrl(x) || [...x.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())));
     if (!lost.length) continue;   // only empty space or decoration is cut
     const ctrls = lost.filter(isCtrl);
-    out.push({ check: "sticky-taller-than-window", lane: ctrls.length ? "proven" : "your-call", path: __um.path(e), label: __um.label(e), text: __um.txt(e).slice(0, 50), scrollY: Math.round(scrollY),
+    const startY=scrollY;
+    const reachableAt={};
+    for(const control of ctrls) {
+      control.scrollIntoView({block:"center",behavior:"instant"});
+      const q=control.getBoundingClientRect();
+      if(q.top>=0 && q.bottom<=H && __um.cover(control).share===0)reachableAt[__um.path(control)]=scrollY;
+      __um.jump(startY);
+    }
+    out.push({ check: "sticky-taller-than-window", reachableAt, requiresReview:true, lane: ctrls.length ? "proven" : "your-call", path: __um.path(e), label: __um.label(e), text: __um.txt(e).slice(0, 50), scrollY: Math.round(scrollY),
       detail: `${s.position === "fixed" ? "fixed in place" : "while it is stuck"}, it is ${Math.round(r.height)}px tall but only ${Math.round(H - r.top)}px of the ${H}px window is left below its top: the bottom ${Math.round(r.bottom - H)}px is cut off${ctrls.length ? `, with ${ctrls.slice(0, 3).map(x => `"${(__um.txt(x) || x.tagName.toLowerCase()).slice(0, 25)}"`).join(", ")}` : ""}${s.position === "sticky" ? ", until its section ends" : ""}`,
       nums: { height: Math.round(r.height), window: H, top: Math.round(r.top), cutPx: Math.round(r.bottom - H) } });
   }
@@ -234,7 +240,7 @@ const askedAgain = new Set();
 // ---------- one width, fresh page ----------
 export async function layoutAt(browser, url, dev, opts = {}) {
   const { ctx, page, log } = await openPage(browser, url, dev, opts);
-  const raw = []; let heads = [];
+  const raw = []; let heads = [], capture;
   try {
     // a page wider than the phone: the browser zooms out to fit it, and everything looks smaller
     const zoom = await page.evaluate(w => ({ inner: innerWidth, scroll: document.documentElement.scrollWidth, w }), dev.w);
@@ -268,21 +274,12 @@ export async function layoutAt(browser, url, dev, opts = {}) {
     heads = pos.heads || [];
     if (opts.shotsDir) {
       await page.evaluate(() => __um.jump(0));
-      await page.screenshot({ path: path.join(opts.shotsDir, `${dev.name}-top.png`) });
-      const h = await page.evaluate(() => document.documentElement.scrollHeight);
-      await page.screenshot({ path: path.join(opts.shotsDir, `${dev.name}-full.png`), fullPage: h <= 9000, clip: h > 9000 ? { x: 0, y: 0, width: dev.w, height: 9000 } : undefined }).catch(() => {});
-    }
-    // files the page asked for and then gave up on: ask once more (GET), so a missing file is not hidden by the abort
-    for (const a of log.aborted.filter(a => !askedAgain.has(a.url)).slice(0, 25)) {
-      askedAgain.add(a.url);
-      const res = await page.request.get(a.url, { timeout: 8000, maxRedirects: 5 }).catch(() => null);
-      if (res && res.status() >= 400) log.httpErrors.push({ type: a.type, status: res.status(), url: a.url, askedAgain: true, guarded: !!res.headers()["cf-mitigated"] });
-      await res?.dispose().catch(() => {});
+      capture=await capturePage(page,opts.shotsDir,dev.name);
     }
     if (opts.proveKeys) {   // re-check run: make proof screenshots for the findings asked about
-      for (const [key, file] of opts.proveKeys) {
+      for (const [key, file, pairPath] of opts.proveKeys) {
         const f = raw.find(x => `${x.check}|${x.path}` === key);
-        if (f) await proofShot(page, file, f.path, f.scrollY);
+        if (f || pairPath) await proofShot(page, file, f?.path || pairPath, f?.scrollY);
       }
     }
     // last, because a tap can change the page: in-page links that land under a sticky header
@@ -293,7 +290,7 @@ export async function layoutAt(browser, url, dev, opts = {}) {
       if (want) await proofShot(page, want[1], f.path, f.scrollY);
     }
   } finally { await ctx.close(); }
-  return { raw: raw.map(f => ({ ...f, where: dev.name, key: `${f.check}|${f.path}` })), log, heads };
+  return { raw: raw.map(f => ({ ...f, where: dev.name, key: `${f.check}|${f.path}` })), log, heads, capture };
 }
 
 function assetFindings(logs, pageUrl) {
@@ -306,8 +303,8 @@ function assetFindings(logs, pageUrl) {
   } catch { return false; } };
   for (const log of logs) {
     for (const e of log.httpErrors) { const k = "asset|" + e.url; if (seen.has(k)) continue; seen.add(k);
-      // a bot guard (Cloudflare) answering the second request proves nothing about the file
-      const sure = !e.guarded && (!e.askedAgain || e.status === 404 || e.status === 410);
+      // Only a missing or gone response can support a missing asset.
+      const sure = e.status === 404 || e.status === 410;
       out.push({ check: "asset-missing", lane: sure ? "proven" : "your-call", key: k, url: e.url, label: e.url.split("?")[0].split("/").slice(-2).join("/"),
         detail: `${e.type} returns HTTP ${e.status}: ${e.url}${e.askedAgain ? " (the page requests it, then gives up on it; asked again with one GET)" : ""}`, where: "all", source: "network" }); }
     for (const e of log.failed) { const k = "failed|" + e.url; if (seen.has(k)) continue; seen.add(k);
@@ -331,8 +328,13 @@ function headingGaps(heads) {
     const ph = near(320, 480, 390), pc = near(1000, 1600, 1366); if (!ph || !pc) continue;
     for (const c of pc.list) {
       const p = ph.list.find(x => x.path === c.path); if (!p || p.gap < 0 || c.gap < 0) continue;
-      if (c.gap >= p.gap + 12 && c.gap >= 1.6 * Math.max(p.gap, 1) && c.gap / c.fs >= 1.4 * (Math.max(p.gap, 1) / p.fs))
-        out.push({ check: "heading-gap-grows", lane: "your-call", path: c.path, label: c.label, text: c.text, where: pc.dev.name, key: `heading-gap-grows|${c.path}`, source: "ui-measure",
+      const small = c.boxGap ?? c.gap, large = p.boxGap ?? p.gap;
+      if (small < large && Math.min(small,large) <= 4 && Math.max(small,large)>=8 && Math.abs(small-large)>=8)
+        out.push({check:"heading-gap-collapses",lane:"your-call",path:c.path,label:c.label,text:c.text,
+          where:pc.dev.name,key:"heading-gap-collapses|"+c.path+"|"+pc.state,pair:[ph.dev.name,pc.dev.name],source:"ui-measure",
+          nums:{phoneGap:large,computerGap:small}, detail:"Gap under heading changes from "+large+"px at "+ph.dev.w+"px to "+small+"px at "+pc.dev.w+"px."});
+      else if (c.gap >= p.gap + 12 && c.gap >= 1.6 * Math.max(p.gap, 1) && c.gap / c.fs >= 1.4 * (Math.max(p.gap, 1) / p.fs))
+        out.push({ check: "heading-gap-grows", lane: "your-call", path: c.path, label: c.label, text: c.text, where: pc.dev.name, pair:[ph.dev.name,pc.dev.name], key: `heading-gap-grows|${c.path}|${pc.state}`, source: "ui-measure",
           detail: `"${c.text}" sits ${c.gap}px above its text at ${pc.dev.w}px wide but ${p.gap}px at ${ph.dev.w}px: the space grows ${(c.gap / Math.max(p.gap, 1)).toFixed(1)} times while the heading grows ${(c.fs / p.fs).toFixed(1)} times (a spacing fix made for phones only?)`,
           nums: { computerGap: c.gap, phoneGap: p.gap } });
     }
@@ -360,8 +362,8 @@ async function breakpoints(browser, url, hide) {
     conds.push(...got.conds);
     for (const h of got.hrefs.slice(0, 25)) {
       let text = null;
-      if (h.startsWith("file:")) { try { text = fs.readFileSync(fileURLToPath(h), "utf8"); } catch {} }
-      else if (/^https?:/.test(h)) { const res = await page.request.get(h, { timeout: 8000 }).catch(() => null); if (res?.ok()) text = await res.text().catch(() => null); await res?.dispose().catch(() => {}); }
+      if (url.startsWith("file:") && h.startsWith("file:") && h.startsWith(new URL(".",url).href)) { try { text = fs.readFileSync(fileURLToPath(h), "utf8"); } catch {} }
+      // Do not replay network requests outside the browser context.
       if (text) for (const m of text.matchAll(/@media([^{;]+)\{/g)) conds.push(m[1]);
     }
   } finally { await ctx.close(); }
@@ -372,7 +374,7 @@ async function breakpoints(browser, url, hide) {
     for (const m of c.matchAll(/(min|max)-width\s*:\s*([\d.]+)(px|em|rem)/g)) { const v = toPx(m[2], m[3]); if (m[1] === "min") { const b = Math.ceil(v); note(b, [b - 1, b]); } else { const b = Math.floor(v); note(b + 1, [b, b + 1]); } }
     for (const m of c.matchAll(/width\s*(>=|>|<=|<)\s*([\d.]+)(px|em|rem)/g)) { const v = toPx(m[2], m[3]); const b = m[1] === ">=" || m[1] === "<" ? Math.ceil(v) : Math.floor(v) + 1; note(b, [b - 1, b]); }
   }
-  const top = [...uses].sort((x, y) => y[1] - x[1]).slice(0, 5).map(([b]) => b).sort((x, y) => x - y);
+  const top = [...uses].sort((x, y) => y[1] - x[1]).map(([b]) => b).sort((x, y) => x - y);
   return { found: top, widths: [...new Set(top.flatMap(b => edge.get(b)))].filter(w => w >= 320 && w <= 1920) };
 }
 
@@ -381,7 +383,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const a = args();
   try {
     const url = targetUrl(a._[0]);
-    const out = outDir(a.out || "ui-measure-out", /^L\d+-.+\.png$/);
+    const out = outDir(a.out || "ui-measure-out","layout");
     const shotsDir = a["no-shots"] ? null : path.join(out, "shots"); if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
     const given = list(a.widths).filter(Boolean);
     const hide = list(a.hide), states = readStates(a.state);
@@ -396,41 +398,71 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     const devs = [...new Map(sizes.map(sizeDevice).map(d => [d.name, d])).values()].sort((x, y) => x.w - y.w || x.h - y.h);
     // every state is measured at every size; a run is one size in one state
     const runs = states.flatMap(st => devs.map(d => ({ dev: { ...d, name: d.name + (st.name ? "@" + st.name : "") }, state: st })));
-    const opts = { hide, shotsDir, dark: !!a.dark };
-    const raw = [], logs = [], heads = new Map();
-    for (const run of runs) {
-      const r = await layoutAt(browser, url, run.dev, { ...opts, state: run.state.steps });
-      raw.push(...r.raw); logs.push(r.log); heads.set(run.dev.name, { dev: run.dev, state: run.state.name, list: r.heads });
-      console.log(`${run.dev.name}: ${r.raw.filter(f => f.lane === "proven").length} proven-candidates, ${r.raw.filter(f => f.lane === "your-call").length} your-call`);
-    }
-    raw.push(...headingGaps(heads));
-    // "your call" items repeat per element (every price label at 11px): one finding per kind of element and value
-    const plain = l => String(l).replace(/:nth-(of-type|child)\(\d+\)/g, "");
-    for (const f of raw) {
-      if (BY_ELEMENT.has(f.check)) f.key = `${f.check}|${f.lane === "proven" ? f.path : plain(f.label)}`;
-      else if (f.lane !== "proven") f.key = `${f.check}|${plain(f.label)}|${f.check === "notice-covers-screen" ? "" : String(f.detail).replace(/ at \d+px wide/, "")}`;
-    }
-    const counted = new Map(); for (const f of raw) if (f.lane !== "proven") counted.set(f.key, (counted.get(f.key) || new Set()).add(f.path));
-    const findings = group([...raw, ...assetFindings(logs, url)], "L");
-    for (const f of findings) if (counted.has(f.key)) f.count = counted.get(f.key).size;
-    // measure every proven finding again on a fresh page, at the first size it showed up, and save a proof screenshot;
-    // the position checks of the "your call" lane get the same, for the first 12 of them, so each has a screenshot too
-    const byRun = new Map();
-    const want = [...findings.filter(f => f.lane === "proven" && f.where !== "all"), ...findings.filter(f => f.lane === "your-call" && BY_ELEMENT.has(f.check)).slice(0, 12)];
-    for (const f of want) { const w = f.at[0]; if (!byRun.has(w)) byRun.set(w, []); byRun.get(w).push(f); }
-    for (const [w, fs_] of byRun) {
-      const run = runs.find(x => x.dev.name === w);
-      const shot = f => path.join(out, "proof", `${f.id}-${w}.png`);
-      const again = await layoutAt(browser, url, run.dev, { ...opts, state: run.state.steps, shotsDir: null, proveKeys: fs_.map(f => [`${f.check}|${f.path}`, shot(f)]) });
-      for (const f of fs_) {
-        const same = again.raw.filter(x => x.check === f.check && (x.path === f.path || (f.lane !== "proven" && BY_ELEMENT.has(f.check) && plain(x.label) === plain(f.label))));
-        f.reproduced = same.length > 0; f.proof = same.some(x => x.path === f.path) ? shot(f) : null;
+    const opts = { hide, shotsDir, out, dark: !!a.dark, noJumps: !controlled(url) };
+    const raw=[], logs=[], heads=new Map(), coverage=[], blocked=[];
+    async function sweep(run, round, keys, target) {
+      const where=run.dev.name;
+      try {
+        const r=await layoutAt(browser,url,run.dev,{...opts,state:run.state.steps,
+          shotsDir:round===1 ? shotsDir : null, proveKeys:keys});
+        logs.push(r.log);
+        target.set(where,{dev:run.dev,state:run.state.name,list:r.heads});
+        coverage.push({where,round,assetStatus:evidence(r.log),shots:r.capture,
+          stateSteps:r.log.state?.length||0, candidates:r.raw.length});
+        return r.raw;
+      } catch (err) {
+        blocked.push({where,round,reason:err.message,proof:err.proof,steps:err.steps});
+        console.error("Blocked",where,err.message);
+        return [];
       }
     }
-    // a missing file counts as reproduced when more than one fresh page load asked for it
-    for (const f of findings) if (f.where === "all" && f.lane === "proven" && f.url) f.reproduced = logs.filter(l => [...l.httpErrors, ...l.aborted].some(e => e.url === f.url)).length >= 2;
+    for(const run of runs) {
+      const rows=await sweep(run,1,null,heads);
+      raw.push(...rows);
+      console.log(run.dev.name+": "+rows.length+" observations");
+    }
+    raw.push(...headingGaps(heads));
+    // Group only identical paths. Keep the scope of each successful repeat explicit.
+    const findings=group([...raw,...assetFindings(logs,url)],"L");
+    const wanted=new Map(), repeated=new Map(), secondHeads=new Map();
+    for (const f of findings) {
+      f.proofs={}; f.repeatAt=[]; f.at=[...new Set(f.at)];
+      if (f.lane==="info" || f.where==="all") continue;
+      for (const where of f.pair || f.at) {
+        if(!wanted.has(where)) wanted.set(where,[]);
+        const file=path.join(out,"proof",f.id+"-"+where+".png");
+        wanted.get(where).push([f.key,file,f.pair ? f.path : null]);
+      }
+    }
+    for (const run of runs) {
+      const where=run.dev.name;
+      if(!wanted.has(where)) continue;
+      const again=await sweep(run,2,wanted.get(where),secondHeads);
+      repeated.set(where,new Set(again.map(x=>x.key)));
+    }
+    const pairs=headingGaps(secondHeads);
+    for (const f of findings) {
+      if(f.where==="all"){
+        f.reproduced=!!f.url && logs.filter(l=>l.httpErrors.some(e=>e.url===f.url)).length>=2;
+        continue;
+      }
+      if(f.lane==="info")continue;
+      for (const where of f.pair || f.at) {
+        const file=path.join(out,"proof",f.id+"-"+where+".png");
+        if(fs.existsSync(file))f.proofs[where]=file;
+        if (f.pair ? pairs.some(x=>x.key===f.key && x.pair.join()===f.pair.join()) : repeated.get(where)?.has(f.key))
+          f.repeatAt.push(where);
+      }
+      const expected=f.pair || f.at;
+      f.reproduced=expected.every(w=>f.repeatAt.includes(w) && f.proofs[w]);
+      f.proof=f.proofs[f.at[0]] || null;
+      if (!f.reproduced && f.lane==="proven") { f.lane="your-call"; f.review="incomplete repeat"; }
+    }
     await browser.close();
-    const report = { tool: "ui-measure/layout", url, when: new Date().toISOString(), browser: browser.__channel, sizes: devs.map(d => `${d.w}x${d.h}`), states: states.map(st => st.name || "as loaded"), hidden: hide, findings };
+    const report={tool:"ui-measure/layout",url,when:new Date().toISOString(),browser:browser.__channel,
+      sizes:devs.map(d=>d.w+"x"+d.h),states:states.map(st=>st.name||"as loaded"), hidden:hide,
+      profiles:devs, jumps:!opts.noJumps,coverage,blocked,findings};
+    if(blocked.length) process.exitCode=3;
     save(path.join(out, "layout.json"), report);
     const p = findings.filter(f => f.lane === "proven");
     console.log(`\n${url}\nproven-candidates: ${p.length} (${p.filter(f => f.reproduced).length} reproduced on a fresh page)  your-call: ${findings.filter(f => f.lane === "your-call").length}  info: ${findings.filter(f => f.lane === "info").length}`);

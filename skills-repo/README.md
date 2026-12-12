@@ -82,54 +82,37 @@ The security panel adds rules of engagement: your own project only, test account
 
 ## Design check (find-only)
 
-You type one command; it measures your page in a real browser, looks at the screenshots, tries every problem again on a fresh page, and reports only what survives.
+Use `/ask-design` with a page and the task or problem you want checked. The agent measures the page, inspects screenshots, repeats suspected failures and writes a private report. The skills do not change product files.
 
-| Skill | What it does |
+| Skill | Role |
 |---|---|
-| [`ask-design`](skills/design/ask-design/SKILL.md) | The full check. Type `/ask-design`, or ask your agent for a design check. Plans the check, runs the passes below, re-checks earlier problems after a fix, and writes one plain-language report. |
-| [`find-position`](skills/design/find-position/SKILL.md) | Overlap, cut-off text, sideways scroll, sticky headers and bars covering content, cards and icons off centre, labels that wrap, rows and columns out of line, uneven space around lines, stretched cards, headings drifting from their text, content that jumps while loading. Every common size from 320 to 1920 wide, and every state you list. |
-| [`find-function`](skills/design/find-function/SKILL.md) | Buttons that do nothing, controls hidden under something, keyboard focus out of sight, menus or search screens left open, forms that fail without saying why. |
-| [`disprove`](skills/design/disprove/SKILL.md) | Tries to prove every finding wrong before it is reported: fresh-page re-check, fresh look at the screenshot, a list of known look-alikes. |
-| [`ui-measure`](skills/design/ui-measure/SKILL.md) | The measuring scripts the others use (Node + Playwright, with your installed Chrome or Edge). |
+| [ask-design](skills/design/ask-design/SKILL.md) | Plan the review, compare earlier coverage and write one report. |
+| [find-position](skills/design/find-position/SKILL.md) | Check overlap, clipping, scroll reachability, spacing changes, short windows and responsive breakpoints. |
+| [find-function](skills/design/find-function/SKILL.md) | Check task outcomes, press positions, delayed feedback, keyboard use and recovery. |
+| [find-states](skills/design/find-states/SKILL.md) | Compare focus, hover, contrast, selected and disabled states and increased text spacing. |
+| [find-consistency](skills/design/find-consistency/SKILL.md) | Compare edges, typography, spacing and styling across similar components. |
+| [find-motion](skills/design/find-motion/SKILL.md) | Trace moving controls and temporary overlap, compare reduced motion and inspect load shifts. |
+| [find-slop](skills/design/find-slop/SKILL.md) | Review hierarchy, repetition, decoration and icon styles against matched examples. Taste stays advisory. |
+| [disprove](skills/design/disprove/SKILL.md) | Verify impact and repeat evidence, and keep intermittent and rejected claims separate. |
+| [ui-measure](skills/design/ui-measure/SKILL.md) | Provide browser scripts, fixtures and the coordinated audit runner. |
 
-Install all five together:
-
-```bash
-npx skills add Basantbhat162/skills --skill ask-design --skill find-position --skill find-function --skill disprove --skill ui-measure
-```
-
-The first run checks for Node 18+, Playwright and a browser, and prints the one install line it needs (`npm install --prefix ~/.cache/ui-measure playwright-core`). Then:
+Copy the nine folders directly inside `skills/design/` into the agent's skills directory as siblings. Keep the scripts, fixtures and agent metadata together. From `skills/design/ui-measure/` run the following commands sequentially.
 
 ```text
-/ask-design https://example.com
-/ask-design ./demo/index.html   The sticky buy bar covers the cards on my phone. Live: https://example.com/product
-/ask-design ./demo/index.html   I fixed the problems in design-review/2026-01-10-index/REPORT.md. Check them again.
+node scripts/setup.mjs
+node scripts/selftest.mjs --out "<private-scratch-folder>/test"
 ```
 
-You get `design-review/<date>-<page>/REPORT.md`:
-- **real problems**, each with who meets it, how to see it yourself, the numbers and a screenshot;
-- **your call:** measured facts that may be taste;
-- **checked and working;**
-- **thrown out**, with reasons;
-- **not tested.**
+Setup checks Node, Playwright and Chromium. The self-test requires all 30 original detections with evidence, zero unexpected proven findings, the quiet comparisons and the additional [offline regression checks](skills/design/ui-measure/scripts/regression.mjs).
 
-**Safety:**
-- the checks only look: every request other than a GET is blocked, so nothing is submitted, bought or sent;
-- the page is kept from navigating away;
-- nothing is written outside `design-review/`.
+```text
+/ask-design ./demo/index.html Check whether changing the plan updates the summary.
+/ask-design ./demo/index.html Recheck the problems in the previous REPORT.md.
+```
 
-**How it is tested:**
-- `node skills/design/ui-measure/scripts/selftest.mjs` runs the scripts on a page with 30 planted bugs and 51 look-alikes that are fine. It passes only if all 30 bugs are found, no look-alike lands among the proven problems, and the 18 look-alikes built for the newest checks are not reported by those checks at all.
-- On a real shop page, about 450 warnings from raw layout tools held 4 real problems. This pack found those 4 with no false alarms after its re-checks.
-- The position checks were built from 26 real problems found by hand on a product page redesign, and run on public sites (Stripe, GitHub, Shopify, Linear) to keep their noise low.
+Use a trusted local demo or isolated loopback server for interactions and fake input only. Never test a live submission or payment. External pages get passive layout and load observations. The browser limits routed traffic to GET requests and restricts external resources. Missing dependencies can change what renders. Keep evidence outside the product and repository.
 
-**Honest limits:**
-- This version checks layout and function only. Hover states, consistency of spacing and type, AI-looking design and motion are planned, not included.
-- It measures in Chromium. Safari and real devices can differ.
-- It needs an agent that can run commands on your computer, such as Claude Code or the Codex CLI. Chat-only apps can't open the browser.
-- It was tested on Windows with Chrome. The scripts are plain Node and should run the same on macOS and Linux, but they haven't been run there yet.
-- Pages behind a login are mostly out of reach.
-- A full run takes about 15 to 45 minutes, depending on page size and how many states you list. The layout sweep alone is about 4 minutes per state.
+The [measurement guide](skills/design/ui-measure/SKILL.md) documents task files, options and exit codes. `audit.json` records planned and completed cases. `EVIDENCE.md` indexes the raw results. The reviewing agent must inspect screenshots and resolve candidates before writing `REPORT.md`. Chromium emulation cannot certify Safari, physical devices, accessibility compliance or visual taste.
 
 ## Layout
 

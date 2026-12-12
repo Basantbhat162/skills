@@ -1,37 +1,28 @@
 ---
 name: disprove
-description: Try to prove UI findings wrong before anyone reports them. Re-checks each layout or behaviour finding on a fresh page, looks at its screenshot with fresh eyes, tests it against known look-alikes, and gives each one VERIFIED, NOT VERIFIED or INCONCLUSIVE with a reason. Use after find-position or find-function, or whenever a list of UI bugs needs checking before it is shared.
+description: Use after any web design pass or before sharing a UI bug report. Independently recheck each claim using comparable evidence, preserve intermittent failures and separate measured defects from judgment. Never edit the product.
 ---
 
 # Disprove
 
-Your job is to **break** each finding, not to agree with it. A finding is reported only when it survives. Automated UI checks raise many false alarms: on a real shop page, about 450 raw warnings held 4 real problems. This step is what keeps a report trustworthy.
+Work inside the private audit folder. Read `ui-measure` before rerunning any check. Never edit the product or submit data. Give each claim a stable ID.
 
-You get a list of findings (from `position.md`, `function.md`, or the user). Each one ends as:
-- **VERIFIED:** it failed again on a fresh page, a person would see or hit it, and no look-alike explains it.
-- **NOT VERIFIED:** it did not happen again, or a look-alike below explains it. It goes to "thrown out", with the reason.
-- **INCONCLUSIVE:** it did happen, but you can't tell whether a person is affected or it was intended. It moves to the "your call" lane with a short question for the owner.
+## Challenge the claim
 
-When unsure, choose INCONCLUSIVE, not NOT VERIFIED: hiding a real bug costs more than showing a doubtful one. Never mark something VERIFIED without new evidence from this step.
+1. Identify the build, asset status, state, viewport, input type, scroll position, control, expected behavior and first divergence. Inspect the unmarked view and proof before relying on the explanation. Check that the marker points to the correct control and the image contains the affected area.
+2. Require two independent attempts under matching conditions. Check `repeatAt` and `proofs` for each affected size, both widths of a spacing comparison, both flow rounds or both shift loads of the same visitor type. A different device, point or motion preference is a comparison. It cannot count as the second attempt. Re-run missing evidence in a fresh folder.
+3. Try the strongest competing explanation. Check later timing, adjacent sizes, normal scrolling, a stable control, alternate input, approved variants and whether the test itself blocked a dependency. Inspect layout numbers with `measure.mjs`. A press requires the actual receiver, position changes and the intended consequence. A still image alone cannot establish a motion sequence.
+4. Explain how a person encounters the problem and which task is affected. Never extend an observation from a demo to production without matching evidence. Keep the scope of each repeat explicit.
 
-## For each finding
+## Verdicts
 
-1. **Did it happen twice?** Scripts mark `reproduced: true` when a fresh page showed it again. If it is false or missing, re-run the script that found it, for only that size and state:
-   - `layout.mjs --widths <w>`;
-   - `interact.mjs --devices <d>`;
-   - `flow.mjs` for a flow.
+- **Verified** requires a repeatable impact or a documented requirement, a valid setup and proof from both attempts. A repeated script warning alone is insufficient.
+- **Intermittent** means the result differs between comparable attempts. Retain both outcomes.
+- **Unresolved** means evidence, assets, matching conditions or a prerequisite are missing. State what would resolve it.
+- **Your call** covers a real difference whose value depends on intent or preference.
+- **Rejected** needs a demonstrated alternative explanation. A failed repeat alone cannot rule a problem out.
 
-   If it doesn't come back, it is NOT VERIFIED (flaky).
-2. **Look before you read.** Open the proof screenshot and write what you see around the outlined element *before* rereading the finding's claim. If you can start a sub-agent, give it only the screenshot and a neutral question, for example "Is the outlined element fully visible and readable? What covers it, if anything?" Never give it the claim. Agreement is not proof: a picture that shows the problem is.
-3. **Check the look-alikes below.** If one explains the finding, it is NOT VERIFIED; write which one.
-4. **When still doubtful, measure.** Use `measure.mjs` from `ui-measure` on the elements involved at that width, with `--scroll` or `--state` for the exact moment. Numbers decide.
-5. **Would a person meet it?** Name who (phone buyers, keyboard users under 1000px, everyone on tablets) and when (always, after choosing a pack, at the end of the page). If nobody realistic meets it, it is INCONCLUSIVE.
-6. **Demo or live?** If the target is a demo file, say whether the problem can exist on the live site, for example a missing file that is only missing in the demo. Check the live page when the user gave one.
-
-Write the verdict, the reason, and the evidence (a screenshot path, numbers, or a script line) for every finding. Keep the IDs.
-
-## Look-alikes: real-looking, usually fine
-
+## Look-alikes to test
 **Bars and scrolling**
 - Content passing under a fixed or sticky bar while you scroll. Only content that *no* scroll position shows is a bug (the very start or end of the page).
 - A sticky panel taller than the window, sliding under the header as you scroll. That is how tall sticky panels work.
@@ -43,12 +34,12 @@ Write the verdict, the reason, and the evidence (a screenshot path, numbers, or 
 - Decorative copies of a heading (aria-hidden) layered for an effect.
 - Keyboard-only buttons with `pointer-events: none` that sit under a link and show on focus.
 - A cookie banner or promo covering part of the page until dismissed. Report it once as "your call", not as a bar hiding content.
-- Elements that exist only in a preview, dev or edit-lab build. Confirm they are absent on the live site.
+- Elements that exist only in a preview, dev or edit-lab build. Confirm their role from the brief or a separately supplied reference.
 
 **Sizes and shapes**
 - A small radio or checkbox inside a big clickable card or label: the card is the target. A floating label under its own field is the same.
 - Text "needing" more room than its box while it sits inside the box's padding.
-- A transparent button whose invisible box pokes out of a card while its icon stays inside; a "card" whose edge doesn't show.
+- A transparent button whose invisible box pokes out of a card while its icon stays inside. a "card" whose edge doesn't show.
 - An image "distorted" while `object-fit: contain` or `cover` is set.
 - Overlaps of 1–2px from `margin: -1px` used to merge borders.
 - A box narrower on purpose: centred, with a set width, or a text column with a reading width. It is only a problem when it *almost* lines up.
@@ -87,8 +78,4 @@ Write the verdict, the reason, and the evidence (a screenshot path, numbers, or 
 
 ## Output
 
-Add a verdict column to the findings file, or write `disprove.md`. Then write two lists:
-- the findings that survive, each with one-line evidence;
-- the thrown-out findings, each with its reason.
-
-Thrown-out findings are published, not hidden: the reader should see what was checked.
+Write `disprove.md` or annotate the private findings table. Keep every ID, outcome, evidence link, tested alternative and reason. Separate discarded claims from unknowns. Only verified issues belong under real problems in the final report.

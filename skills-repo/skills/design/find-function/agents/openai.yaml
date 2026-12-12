@@ -1,5 +1,5 @@
 interface:
   display_name: "Find Function"
-  short_description: "Find dead buttons, covered controls, hidden focus and silent form errors"
+  short_description: "Test control outcomes, multi-point presses and recovery"
 policy:
   allow_implicit_invocation: true

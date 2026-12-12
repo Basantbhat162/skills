@@ -1,0 +1,5 @@
+interface:
+  display_name: "Find States"
+  short_description: "Review focus, hover, contrast and state transitions"
+policy:
+  allow_implicit_invocation: true

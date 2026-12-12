@@ -1,5 +1,6 @@
-// Shared code for the ui-measure scripts. Find-only: pages are opened in a real browser, never changed on disk,
-// and no data is sent: every request that is not a GET is blocked, and the page is kept from navigating away.
+// Shared Chromium setup. Reports contain private page evidence. Actions are for controlled demos.
+import {readSteps,runSteps,failed} from "./steps.mjs";
+export {readSteps,runSteps} from "./steps.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,7 +12,7 @@ export const CACHE = process.env.UI_MEASURE_HOME || path.join(os.homedir(), ".ca
 
 // ---------- devices ----------
 // phones, tablets and computers, plus short laptop windows (1366 wide with the browser's bars taking 111 or 0 px)
-export const LAYOUT_WIDTHS = [320, 360, 375, 390, 412, 430, 600, 768, 820, 1000, 1024, 1200, 1366, 1440, 1920, "1366x657", "1366x768"];
+export const LAYOUT_WIDTHS = [320, 360, 375, 390, 412, 430, 600, 768, 820, 999, 1000, 1024, 1200, 1366, 1440, 1920, "1366x657", "1366x768"];
 export const DEVICES = {
   "phone-small": { w: 320, h: 568, mobile: true },
   "phone": { w: 360, h: 740, mobile: true },
@@ -24,14 +25,15 @@ export const DEVICES = {
 };
 export const DEFAULT_DEVICES = ["phone", "iphone", "tablet", "laptop", "desktop"];
 export function widthDevice(w) {
+  if (!Number.isInteger(w) || w < 1) throw Error("Invalid width. Use a positive width or WIDTHxHEIGHT.");
   return { name: `w${w}`, w, h: w <= 600 ? 800 : w <= 1024 ? 1024 : 900, mobile: w < 1024 };
 }
 // a layout size: a width (its usual height), or WIDTHxHEIGHT for a window of that height
 export function sizeDevice(x) { return /^\d+x\d+m?$/.test(String(x)) ? device(String(x)) : widthDevice(+x); }
 export function device(name) {
-  if (DEVICES[name]) return { name, ...DEVICES[name] };
+  if (Object.hasOwn(DEVICES,name)) return { name, ...DEVICES[name] };
   const m = /^(\d+)x(\d+)(m?)$/.exec(name);   // "412x915m" = custom size, m = mobile (touch)
-  if (m) return { name, w: +m[1], h: +m[2], mobile: m[3] === "m" || +m[1] < 1024 };
+  if (m && +m[1]>0 && +m[2]>0) return { name, w: +m[1], h: +m[2], mobile: m[3] === "m" || +m[1] < 1024 };
   throw new Error(`Unknown device "${name}". Use one of ${Object.keys(DEVICES).join(", ")} or WIDTHxHEIGHT (add m for touch).`);
 }
 
@@ -54,19 +56,60 @@ export function targetUrl(t) {
   if (!fs.existsSync(p)) throw new Error(`File not found: ${p}`);
   return pathToFileURL(p).href;
 }
-// make <dir>/proof. mine: the names of this script's own screenshots; those left from an earlier run are removed,
-// so a folder used twice never shows an old screenshot next to the new report. Other files are never touched.
-export function outDir(dir, mine) {
-  const p = path.join(dir, "proof"); fs.mkdirSync(p, { recursive: true });
-  if (mine) for (const f of fs.readdirSync(p)) if (mine.test(f)) fs.rmSync(path.join(p, f), { force: true });
-  return dir;
+// A new attempt gets its own folder. Keep the original files and references intact.
+export function outDir(dir, name) {
+  const root = path.resolve(dir);
+  let target = root;
+  fs.mkdirSync(root, {recursive:true});
+  if (fs.existsSync(path.join(root,name+".json")) || fs.existsSync(path.join(root,"."+name+".run"))) {
+    target = fs.mkdtempSync(path.join(root,name+"-retry-"));
+    console.log("Previous attempt preserved. New output: "+target);
+  }
+  fs.writeFileSync(path.join(target,"."+name+".run"),new Date().toISOString(),{flag:"wx"});
+  fs.mkdirSync(path.join(target,"proof"),{recursive:true});
+  return target;
+}
+export function controlled(url) {
+  const u = new URL(url);
+  return u.protocol === "file:" || ["localhost","127.0.0.1","[::1]"].includes(u.hostname);
+}
+export function requireDemo(url) {
+  if (!controlled(url)) throw Error("Use a local demo or isolated loopback test server for actions. External pages allow passive layout only.");
+}
+export function evidence(log) {
+  return { mainStatus:log.mainStatus, failed:log.failed.length, aborted:log.aborted.length,
+    httpErrors:log.httpErrors.length, blocked:log.blocked.length, blockedAssets:log.blocked.filter(x=>x.asset).length,
+    fontErrors:log.fontErrors, scriptErrors:log.pageErrors.length, fonts:log.fonts, ready:!!log.ready && !log.aborted.length && !log.failed.length && !log.httpErrors.length && !log.blocked.some(x=>x.asset) && !log.pageErrors.length };
+}
+export async function capturePage(page, folder, name) {
+  const h = await page.evaluate(() => Math.max(document.documentElement.scrollHeight,innerHeight));
+  const {width,height} = page.viewportSize();
+  const files=[];
+  await page.screenshot({path:path.join(folder,name+"-top.png")});
+  if (h<=9000) {
+    const file=path.join(folder,name+"-full.png");
+    await page.screenshot({path:file,fullPage:true});
+    files.push({file,y:0,height:h});
+  } else {
+    // Playwright clips are viewport-relative. Scroll and capture each viewport instead.
+    for(let y=0;y<h;y+=Math.max(1,Math.floor(height*.85))){
+      const top=await page.evaluate(v=>__um.jump(v),y);
+      await page.waitForTimeout(60);
+      const file=path.join(folder,name+"-part-"+files.length+".png");
+      await page.screenshot({path:file});
+      files.push({file,y:top,height});
+      if(top+height>=h || (files.length>1 && top<=files.at(-2).y))break;
+    }
+    await page.evaluate(()=>__um.jump(0));
+  }
+  return {width,height:h,files,complete:files.at(-1).y+files.at(-1).height>=h};
 }
 export const save = (file, data) => fs.writeFileSync(file, JSON.stringify(data, null, 1));
 export const slug = s => String(s).replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 60).toLowerCase();
 
 // ---------- browser ----------
 export async function loadPlaywright() {
-  const bases = [path.join(process.cwd(), "x.js"), path.join(CACHE, "x.js"), fileURLToPath(import.meta.url)];
+  const bases = [path.join(CACHE, "x.js"), fileURLToPath(import.meta.url)];
   for (const base of bases) for (const name of ["playwright", "playwright-core"]) {
     try {
       const file = createRequire(base).resolve(name);
@@ -217,7 +260,7 @@ export async function openPage(browser, url, dev, opts = {}) {
   // opts.ctx: open another page in the same browser profile (a returning visitor keeps cookies and storage)
   const ctx = opts.ctx || await browser.newContext({
     viewport: { width: dev.w, height: dev.h }, isMobile: !!dev.mobile, hasTouch: !!dev.mobile, userAgent,
-    deviceScaleFactor: 1, colorScheme: opts.dark ? "dark" : "light", reducedMotion: opts.reducedMotion ? "reduce" : "no-preference",
+    serviceWorkers:"block", acceptDownloads:false, deviceScaleFactor: 1, colorScheme: opts.dark ? "dark" : "light", reducedMotion: opts.reducedMotion ? "reduce" : "no-preference",
   });
   if (!opts.ctx) {
     await ctx.addInitScript(HELPERS);
@@ -230,7 +273,7 @@ export async function openPage(browser, url, dev, opts = {}) {
   }
   const page = await ctx.newPage();
   const log = { blocked: [], navigations: [], failed: [], aborted: [], httpErrors: [], pageErrors: [], popups: 0, t0: Date.now() };
-  let loaded = false;
+  if (opts.state?.length) requireDemo(url);
   const origin = /^https?:/.test(url) ? new URL(url).origin : null;
   page.on("pageerror", e => log.pageErrors.push(e.message.split("\n")[0].slice(0, 200)));
   page.on("requestfailed", r => {
@@ -247,19 +290,64 @@ export async function openPage(browser, url, dev, opts = {}) {
   });
   page.on("popup", p => { log.popups++; p.close().catch(() => {}); });   // a new tab this page opened
   page.on("dialog", d => d.dismiss().catch(() => {}));
-  await page.route("**/*", route => {
-    const q = route.request();
-    if (q.method() !== "GET" && q.method() !== "HEAD") { log.blocked.push({ at: Date.now(), method: q.method(), url: q.url().slice(0, 200) }); return route.abort("blockedbyclient"); }
-    if (loaded && q.isNavigationRequest() && q.frame() === page.mainFrame()) { log.navigations.push({ at: Date.now(), url: q.url().slice(0, 300) }); return route.abort("blockedbyclient"); }
-    return route.continue();
-  });
+  page.setDefaultTimeout(5000);
+  // Fresh profiles, including the second visit in shift.mjs. One context route covers popups.
+  if (!opts.ctx) {
+    const initial = new URL(url);
+    const assetOrigins = list(args().assets).map(x=>new URL(x).origin);
+    if (ctx.routeWebSocket) await ctx.routeWebSocket("**/*", socket=>socket.close());
+    await ctx.addInitScript(() => {
+      document.addEventListener("submit",ev=>{ev.preventDefault();ev.stopImmediatePropagation();},true);
+      HTMLFormElement.prototype.submit = () => {};
+    });
+    await ctx.route("**/*", route => {
+      const q=route.request(), dest=new URL(q.url()), t=q.resourceType();
+      const asset=["stylesheet","image","font","media"].includes(t);
+      const pageLog=ctx.__log;
+      const block=()=>{pageLog.blocked.push({at:Date.now(),method:q.method(),asset:asset||t==="script",type:t});return route.abort("blockedbyclient");};
+      if(q.method()!=="GET")return block();
+      if(q.isNavigationRequest()){
+        if(q.frame()===ctx.__main && !ctx.__loaded && dest.href.split("#")[0]===initial.href.split("#")[0])return route.continue();
+        pageLog.navigations.push({at:Date.now(),url:dest.origin+dest.pathname});return route.abort("blockedbyclient");
+      }
+      if(dest.protocol==="file:" && initial.protocol==="file:")return route.continue();
+      if(!["https:","http:"].includes(dest.protocol))return block();
+      if(asset && assetOrigins.includes(dest.origin))return route.continue();
+      if(dest.origin===initial.origin && (asset || t==="script"))return route.continue();
+      return block();
+    });
+  }
+  ctx.__log=log;
+  ctx.__main=page.mainFrame();
+  ctx.__loaded=false;
   if (opts.beforeGoto) await opts.beforeGoto(page, ctx);
   const resp = await page.goto(url, { waitUntil: "load", timeout: opts.timeout || 90000 });
   if (resp && resp.status() >= 400) log.mainStatus = resp.status();
-  loaded = true;
+  ctx.__loaded=true;
   await settle(page, opts);
   if (opts.hide?.length) await page.evaluate(sels => sels.forEach(s => { try { document.querySelectorAll(s).forEach(e => e.remove()); } catch {} }), opts.hide);
-  if (opts.state?.length) { log.state = await runSteps(page, dev, opts.state, { quiet: true }); await settle(page, { ...opts, lazy: false }); }
+  let fonts=await page.evaluate(()=>({status:document.fonts?.status,failed:[...document.fonts].filter(f=>f.status==="error").length}));
+  log.fonts=fonts.status;
+  log.fontErrors=fonts.failed;
+  log.ready=!log.mainStatus && !fonts.failed && fonts.status==="loaded" && !log.failed.length && !log.httpErrors.length && !log.blocked.some(x=>x.asset) && !log.pageErrors.length;
+  if (opts.state?.length) {
+    log.state = await runSteps(page, dev, opts.state, {quiet:true});
+    const problem=log.state.find(failed);
+    if(problem){
+      const error=new Error("Setup failed at step "+problem.i+" on "+dev.name+": "+(problem.error || problem.expect?.mismatch?.join(", ") || "press missed"));
+      error.code="STATE_BLOCKED";
+      error.steps=log.state;
+      if(opts.out){
+        const file=path.join(opts.out,"proof","blocked-"+slug(dev.name)+"-"+Date.now()+".png");
+        await page.screenshot({path:file}); error.proof=file;
+      }
+      await ctx.close();
+      throw error;
+    }
+    await settle(page,{...opts,lazy:false});
+    fonts=await page.evaluate(()=>({status:document.fonts.status,failed:[...document.fonts].filter(f=>f.status==="error").length}));
+    log.fonts=fonts.status; log.fontErrors=fonts.failed; log.ready=log.ready && fonts.status==="loaded" && !fonts.failed;
+  }
   return { ctx, page, log };
 }
 
@@ -267,7 +355,7 @@ export async function settle(page, opts = {}) {
   await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
   await page.evaluate(async lazy => {
     await document.fonts?.ready;
-    if (lazy) { for (let y = 0; y < document.documentElement.scrollHeight; y += Math.round(innerHeight * 0.8)) { __um.jump(y); await new Promise(r => setTimeout(r, 40)); } __um.jump(0); }
+    if (lazy) { for (let y = 0; y < Math.min(120000, document.documentElement.scrollHeight); y += Math.round(innerHeight * 0.8)) { __um.jump(y); await new Promise(r => setTimeout(r, 40)); } __um.jump(0); }
     const imgs = [...document.images].filter(i => !i.complete && i.loading !== "lazy");
     await Promise.race([Promise.all(imgs.map(i => new Promise(r => { i.addEventListener("load", r, { once: true }); i.addEventListener("error", r, { once: true }); }))), new Promise(r => setTimeout(r, 5000))]);
     await __um.waitAnims();
@@ -281,80 +369,14 @@ export async function tap(page, dev, x, y) {
   if (dev.mobile) await page.touchscreen.tap(x, y); else await page.mouse.click(x, y);
 }
 
-// ---------- steps: reach a state, or run a flow ----------
-// A step is one of: {"tap": "<locator>"}, {"fill": "<locator>", "value": "..."}, {"press": "Tab"}, {"scroll": "<locator>"|number},
-// {"select": "<locator>", "value": "..."}, {"text": "<locator>", "value": "...", "all": false} (put other words in matching
-// elements, in this browser only, to try long or short data), {"wait": ms},
-// {"expect": "<locator>", "visible": true|false, "focused": true|false, "label": "..."}.
-// Locators are Playwright selectors: "text=Pay", "css=#user_id", "role=button[name=/pay/i]" or plain CSS.
-export async function runSteps(page, dev, steps, opts = {}) {
-  const results = [];
-  for (const [i, step] of steps.entries()) {
-    const r = { i: i + 1, step };
-    try {
-      if (step.tap) {
-        const loc = page.locator(step.tap).first();
-        await loc.evaluate(e => e.scrollIntoView({ block: "center", behavior: "instant" }));
-        await page.waitForTimeout(150);
-        // hit-test in page coordinates; when a phone has zoomed out, screen coordinates differ by the zoom
-        const p = await loc.evaluate(e => {
-          const b = __um.mainRect(e); if (b.width < 1 || b.height < 1) return null;
-          const x = b.left + b.width / 2, y = b.top + b.height / 2, t = document.elementFromPoint(x, y), v = window.visualViewport || { offsetLeft: 0, offsetTop: 0, scale: 1 };
-          return { hit: t ? __um.label(t) : null, covered: !__um.sameTarget(e, t), sx: (x - v.offsetLeft) * v.scale, sy: (y - v.offsetTop) * v.scale };
-        });
-        if (!p) throw new Error("not visible");
-        r.hit = p.hit; r.coveredAtTap = p.covered;
-        // a covered control: tap where a person would and hit the cover; otherwise use Playwright's tap, which maps zoom correctly
-        if (r.coveredAtTap) await tap(page, dev, p.sx, p.sy);
-        else await (dev.mobile ? loc.tap({ force: true, timeout: 5000 }) : loc.click({ force: true, timeout: 5000 }));
-      } else if (step.fill !== undefined) {
-        const loc = page.locator(step.fill).first();
-        await loc.evaluate(e => e.scrollIntoView({ block: "center", behavior: "instant" }));   // where a person would have it when typing
-        await loc.fill(String(step.value ?? ""));
-      } else if (step.press) {
-        await page.keyboard.press(step.press);
-      } else if (step.select !== undefined) {
-        await page.locator(step.select).first().selectOption(String(step.value ?? ""));
-      } else if (step.text !== undefined) {
-        // long names, two-line names, big numbers: change the words on screen (the page's files are not touched)
-        const n = await page.locator(step.text).evaluateAll((els, [v, all]) => { (all ? els : els.slice(0, 1)).forEach(e => { e.textContent = v; }); return els.length; }, [String(step.value ?? ""), step.all !== false]);
-        if (!n) throw new Error("no element matches");
-      } else if (step.scroll !== undefined) {
-        if (typeof step.scroll === "number") await page.evaluate(y => __um.jump(y), step.scroll);
-        else await page.locator(step.scroll).first().evaluate(e => e.scrollIntoView({ block: "center", behavior: "instant" }));
-      } else if (step.wait) {
-        await page.waitForTimeout(step.wait);
-      }
-      if (!step.wait) { await page.waitForTimeout(step.after ?? 600); await page.evaluate(() => __um.waitScroll()).catch(() => {}); }
-      if (step.expect) {
-        const loc = page.locator(step.expect).first();
-        const st = await loc.evaluate(e => ({ visible: __um.visible(e) && __um.onScreen(e.getBoundingClientRect()), cover: __um.cover(e, true), focused: document.activeElement === e || e.contains(document.activeElement) })).catch(() => ({ visible: false, missing: true }));
-        r.expect = st;
-        r.pass = (step.visible === undefined || (step.visible ? st.visible && (!st.cover || st.cover.share < 0.4) : !st.visible)) && (step.focused === undefined || st.focused === step.focused);
-      }
-      if (!opts.quiet) {
-        r.after = await page.evaluate(() => {
-          const a = document.activeElement, has = a && a !== document.body;
-          const msgs = [...document.querySelectorAll("[role=alert], [aria-live]:not([aria-live=off]), [aria-invalid=true], .error, .errors, [class*=error-], [class*=-error], [class*=invalid]")]
-            .filter(m => __um.visible(m) && __um.txt(m)).slice(0, 5).map(m => ({ label: __um.label(m), text: __um.txt(m), onScreen: __um.onScreen(m.getBoundingClientRect()), cover: __um.cover(m, true).share }));
-          return { scrollY: Math.round(scrollY), focused: has ? { label: __um.label(a), text: __um.txt(a), cover: __um.cover(a, true) } : null, messages: msgs };
-        });
-        if (opts.shotDir) { r.shot = path.join(opts.shotDir, `${opts.prefix || "step"}-${String(i + 1).padStart(2, "0")}.png`); await page.screenshot({ path: r.shot }); }
-      }
-    } catch (e) { r.error = e.message.split("\n")[0].slice(0, 200); r.pass = false; }
-    results.push(r);
-  }
-  return results;
-}
-export function readSteps(file) {
-  if (!file) return [];
-  const j = JSON.parse(fs.readFileSync(file, "utf8"));
-  return Array.isArray(j) ? j : j.steps;
-}
-// --state a.json,b.json (or --state given twice): one state per file, named after the file; none = the page as loaded
 export function readStates(arg) {
-  const files = list(arg);
-  return files.length ? files.map(f => ({ name: path.basename(f, ".json"), steps: readSteps(f) })) : [{ name: null, steps: [] }];
+  const result=[{name:null,steps:[]}], names=new Set();
+  for(const file of list(arg)){
+    const name=slug(path.basename(file,".json"));
+    if(!name||name==="default"||names.has(name))throw Error("State names must be unique and nonempty.");
+    names.add(name); result.push({name,steps:readSteps(file)});
+  }
+  return result;
 }
 
 // ---------- proof screenshots ----------

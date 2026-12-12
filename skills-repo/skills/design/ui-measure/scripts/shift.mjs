@@ -6,7 +6,7 @@
 //        [--quiet-ms 2500] [--max-ms 20000]
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { args, list, targetUrl, outDir, save, launch, openPage, device, proofShot, group } from "./lib.mjs";
+import { args, list, targetUrl, outDir, save, launch, openPage, device, proofShot, evidence, group } from "./lib.mjs";
 
 const SLOW_4G = { offline: false, latency: 150, downloadThroughput: 1.6 * 1024 * 1024 / 8, uploadThroughput: 750 * 1024 / 8 };
 
@@ -45,7 +45,7 @@ async function loadOnce(browser, url, dev, opts, ctx) {
     await page.waitForTimeout(250);
   }
   const shifts = await page.evaluate(() => window.__umShifts).catch(() => []);
-  return { ctx: c, page, log, shifts, ms: Date.now() - t0 };
+  return { ctx:c,page,log,shifts, ms: Date.now() - t0 };
 }
 
 // what moved most in one load: one line per element, biggest first
@@ -64,7 +64,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const a = args();
   try {
     const url = targetUrl(a._[0]);
-    const out = outDir(a.out || "ui-measure-out", /^shift-[\w@.-]+\.png$/);
+    const out=outDir(a.out||"ui-measure-out","shift");
     const devs = (list(a.devices).length ? list(a.devices) : ["iphone", "tablet", "laptop"]).map(device);
     const opts = { hide: list(a.hide), quietMs: +a["quiet-ms"] || 2500, maxMs: +a["max-ms"] || 20000 };
     const browser = await launch();
@@ -86,30 +86,37 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
           }, all.map(x => x.path)).catch(() => all.map(() => -1));
           all.forEach((x, i) => { if (outer[i] >= 0) all[outer[i]].within = (all[outer[i]].within || 0) + 1; });
           const mv = all.filter((x, i) => outer[i] < 0);
-          loads.push({ device: d.name, visit, round, score: +score.toFixed(4), ms: r.ms, shifts: r.shifts.length, top: mv.slice(0, 5).map(x => `${x.label} ${x.moves.map(m => `${m.dy ? `down ${m.dy}px` : ""}${m.dx ? ` across ${m.dx}px` : ""}${m.dh ? ` height ${m.dh > 0 ? "+" : ""}${m.dh}px` : ""}`.trim()).join(", ")}`) });
+          loads.push({ assetStatus:evidence(r.log), device: d.name, visit, round, score: +score.toFixed(4), ms: r.ms, shifts: r.shifts.length, top: mv.slice(0, 5).map(x => `${x.label} ${x.moves.map(m => `${m.dy ? `down ${m.dy}px` : ""}${m.dx ? ` across ${m.dx}px` : ""}${m.dh ? ` height ${m.dh > 0 ? "+" : ""}${m.dh}px` : ""}`.trim()).join(", ")}`) });
           seen[visit].push(mv);
-          if (round === 1 && mv.length) {   // proof: the page after loading, with what moved most outlined
-            const file = path.join(out, "proof", `shift-${d.name}-${visit}.png`);
-            if (mv[0].path) await proofShot(r.page, file, mv[0].path, 0).catch(() => {});
-            mv.forEach(x => { x.proof = mv[0].path ? file : null; });
+          for (const [i,x] of mv.entries()) {
+            if (!x.path) continue;
+            const file=path.join(out,"proof","shift-"+d.name+"-"+visit+"-"+round+"-"+i+".png");
+            x.proof=await proofShot(r.page,file,x.path,0).catch(()=>null);
           }
         }
         await first.ctx.close();
       }
       for (const visit of ["new", "returning"]) {
         const [one, two] = seen[visit];
-        for (const x of one) {
-          const again = two.find(y => y.label === x.label && y.path === x.path);
+        const onceOnly=two.filter(y=>!one.some(x=>x.label===y.label && x.path===y.path));
+        for (const x of [...one,...onceOnly]) {
+          const again = !onceOnly.includes(x) && two.find(y=>y.label===x.label && y.path===x.path);
+          const both=!!(again && again.proof && x.proof);
           const moves = x.moves.map(m => [m.dy && `${m.dy > 0 ? "down" : "up"} ${Math.abs(m.dy)}px`, m.dx && `${m.dx > 0 ? "right" : "left"} ${Math.abs(m.dx)}px`, m.dh && `${m.dh > 0 ? "taller" : "shorter"} by ${Math.abs(m.dh)}px`].filter(Boolean).join(" and ") + ` at ${(m.t / 1000).toFixed(1)}s`);
-          raw.push({ check: "layout-shift", lane: again ? "proven" : "your-call", reproduced: !!again, path: x.path, label: x.label, text: x.text, where: `${d.name}-${visit}`, key: `layout-shift|${x.label}|${x.path}`,
+          raw.push({ check: "layout-shift", lane: both ? "proven" : "your-call", reproduced:both, rounds:onceOnly.includes(x)?[2]:again?[1,2]:[1], secondProof:again?.proof, path: x.path, label: x.label, text: x.text, where: `${d.name}-${visit}`, key: `layout-shift|${x.label}|${x.path}`,
             detail: `${x.text ? `"${x.text}" ` : x.path ? "" : "a part that was then removed "}moved by itself while the page loaded (${visit} visitor): ${moves.slice(0, 3).join("; ")}${x.within ? `; ${x.within} part(s) inside it moved with it` : ""}; its share of the shift score is ${x.score.toFixed(4)}${again ? "" : " (seen in one of two loads)"}`, proof: x.proof || null, source: "ui-measure" });
         }
       }
     }
     await browser.close();
     const findings = group(raw, "S");
-    for (const f of findings) { const r = raw.filter(x => x.key === f.key); f.reproduced = r.some(x => x.reproduced); f.lane = f.reproduced && f.path ? "proven" : "your-call"; /* a part that was removed cannot be shown */ f.proof = r.find(x => x.proof)?.proof || null; }
-    save(path.join(out, "shift.json"), { tool: "ui-measure/shift", url, when: new Date().toISOString(), conditions: /^https?:/.test(url) ? "slow 4G, CPU 4x slower" : "CPU 4x slower (a page opened as a file loads without a network, so the network is not slowed)", loads, findings });
+    for (const f of findings) {
+      const rows=raw.filter(x=>x.key===f.key);
+      f.observations=rows.map(({where,rounds,proof,secondProof})=>({where,rounds,proof,secondProof}));
+      f.reproduced=rows.every(x=>x.reproduced);
+      f.lane=f.reproduced && f.path?"proven":"your-call";
+    }
+    save(path.join(out, "shift.json"), { tool: "ui-measure/shift", url, when: new Date().toISOString(), conditions: /^https?:/.test(url) ? "slow 4G, CPU 4x slower" : "CPU 4x slower (a page opened as a file loads without a network, so the network is not slowed)", metric:"Sum of observed movement events, not field CLS",loads, findings });
     console.log(`\n${url}`);
     for (const l of loads.filter(l => l.round === 1)) console.log(`  ${l.device.padEnd(8)} ${l.visit.padEnd(9)} shift score ${l.score}${l.top.length ? `  — ${l.top.slice(0, 2).join(" | ")}` : ""}`);
     const p = findings.filter(f => f.lane === "proven");

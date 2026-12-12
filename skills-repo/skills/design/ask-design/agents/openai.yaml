@@ -1,5 +1,5 @@
 interface:
   display_name: "Ask Design"
-  short_description: "Check a page at phone, tablet and computer sizes; get only proven UI problems"
+  short_description: "Run a find-only design audit and verify the evidence"
 policy:
   allow_implicit_invocation: true

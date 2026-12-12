@@ -7,12 +7,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { HERE, args } from "./lib.mjs";
+import { HERE, args, outDir } from "./lib.mjs";
 
 const a = args();
 const page = path.join(HERE, "..", "fixtures", "planted-bugs.html");
 const exp = JSON.parse(fs.readFileSync(path.join(HERE, "..", "fixtures", "expected.json"), "utf8"));
-const out = a.out || fs.mkdtempSync(path.join(os.tmpdir(), "ui-measure-selftest-"));
+const out=outDir(a.out || fs.mkdtempSync(path.join(os.tmpdir(),"ui-measure-selftest-")),"selftest");
 const run = (script, extra) => {
   const r = spawnSync(process.execPath, [path.join(HERE, script), page, "--out", out, ...extra], { encoding: "utf8" });
   if (r.status !== 0) { console.error(r.stdout, r.stderr); console.error(`✗ ${script} failed to run`); process.exit(r.status || 1); }
@@ -26,7 +26,7 @@ const idOf = f => (/#([\w-]+)/.exec(f.path || "") || [])[1] || "";
 let ok = true;
 console.log("\nplanted bugs:");
 for (const e of exp.find) {
-  const hit = all.find(f => f.check === e.check && idOf(f) === e.id && f.lane === e.lane && f.reproduced !== false);
+  const hit = all.find(f => f.check === e.check && idOf(f) === e.id && f.lane === e.lane && f.reproduced === true && f.proof && fs.existsSync(f.proof) && Object.values(f.proofs || {}).every(p=>p && fs.existsSync(p)));
   console.log(`  ${hit ? "✓" : "✗"} ${e.check.padEnd(22)} #${e.id} [${e.lane}]${hit ? `  (${hit.at.join(",")})` : "  NOT FOUND"}`);
   if (!hit) ok = false;
 }
@@ -40,5 +40,10 @@ const loud = (exp.quiet || []).flatMap(e => all.filter(f => f.check === e.check 
 console.log(`look-alikes reported by their own check: ${loud.length}`);
 for (const [e, f] of loud) console.log(`  ✗ ${e.check} #${e.id} [${f.lane}] — ${f.details[f.at[0]]}`);
 if (loud.length) ok = false;
+if (ok) {
+  console.log("Original suite passed. Checking outcome, coverage and review fixtures.");
+  const more=spawnSync(process.execPath,[path.join(HERE,"regression.mjs"),"--out",path.join(out,"regression")],{stdio:"inherit"});
+  ok=more.status===0;
+}
 console.log(`\n${ok ? "PASS" : "FAIL"}  (reports in ${out})`);
 process.exit(ok ? 0 : 1);

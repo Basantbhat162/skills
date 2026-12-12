@@ -1,0 +1,5 @@
+interface:
+  display_name: "Find Slop"
+  short_description: "Review visual quality against approved examples"
+policy:
+  allow_implicit_invocation: true

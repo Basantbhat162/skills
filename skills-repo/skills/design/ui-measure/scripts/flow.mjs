@@ -1,35 +1,55 @@
 #!/usr/bin/env node
-// Run a short task the way a person would (choose a product, press Pay with a field left empty, type a wrong number),
-// at several sizes. After every step it records where focus is, whether it sits under a bar, which messages show,
-// and a screenshot. Nothing is submitted: requests other than GET are blocked.
-// Usage: node flow.mjs <url-or-file> --steps flow.json --out <dir> [--devices iphone,tablet,laptop] [--hide sel]
-// flow.json: {"name": "pay with no ID", "steps": [{"tap": "text=Basic plan"}, {"tap": "role=button[name=/^pay/i]"},
-//             {"expect": "css=#user_id", "focused": true, "visible": true, "label": "the ID box gets focus and shows"}]}
-import fs from "node:fs";
+// Exercise one local task twice at each requested point. Preserve the first divergence.
 import path from "node:path";
-import { args, list, targetUrl, outDir, save, launch, openPage, device, runSteps, slug } from "./lib.mjs";
+import {args,list,targetUrl,outDir,save,launch,openPage,device,slug,requireDemo,evidence} from "./lib.mjs";
+import {readSteps,runSteps,failed,variants} from "./steps.mjs";
 
-const a = args();
+const a=args();
+let browser;
 try {
-  const url = targetUrl(a._[0]);
-  if (!a.steps) throw new Error("Give --steps <flow.json>.");
-  const flow = JSON.parse(fs.readFileSync(a.steps, "utf8"));
-  const steps = Array.isArray(flow) ? flow : flow.steps, name = flow.name || path.basename(a.steps, ".json");
-  const devs = (list(a.devices).length ? list(a.devices) : ["iphone", "tablet", "laptop"]).map(device);
-  const esc = t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const out = outDir(a.out || "ui-measure-out", new RegExp(`^flow-${esc(slug(name))}-(${devs.map(d => esc(d.name)).join("|")})-`));
-  const browser = await launch();
-  const results = [];
-  for (const d of devs) {
-    const { ctx, page, log } = await openPage(browser, url, d, { hide: list(a.hide) });
-    const shotDir = path.join(out, "proof");
-    const r = await runSteps(page, d, steps, { shotDir, prefix: `flow-${slug(name)}-${d.name}` });
-    await ctx.close();
-    const failed = r.filter(x => x.pass === false || x.error || x.coveredAtTap);
-    results.push({ device: d.name, steps: r, blockedRequests: log.blocked.length, navigations: log.navigations.map(n => n.url) });
-    console.log(`${d.name}: ${r.length} steps, ${failed.length ? `${failed.length} problem(s): ` + failed.map(x => `step ${x.i} ${x.error || (x.coveredAtTap ? `tap hit ${x.hit} instead` : `expectation failed: ${x.step.label || x.step.expect}`)}`).join("; ") : "all as expected"}`);
+  const url=targetUrl(a._[0]);
+  requireDemo(url);
+  if(typeof a.steps!=="string") throw Error("Give one --steps file.");
+  const cases=variants(readSteps(a.steps,{flow:true}));
+  const name=slug(path.basename(a.steps,".json")) || "task";
+  const profiles=[...new Set(list(a.devices).length?list(a.devices):["iphone","tablet","laptop"])].map(device);
+  const out=outDir(a.out || "ui-measure-out","flow-"+name);
+  const results=[], failures=[];
+  browser=await launch();
+  for(const d of profiles) for(const task of cases) {
+    const attempts=[];
+    for(const round of [1,2]){
+      const row={device:d.name,variant:task.name,round,planned:task.steps.length};
+      let ctx;
+      try {
+        const opened=await openPage(browser,url,d,{hide:list(a.hide)});
+        ctx=opened.ctx;
+        row.steps=await runSteps(opened.page,d,task.steps,{
+          shotDir:path.join(out,"proof"),prefix:["flow",name,d.name,task.name,round].join("-")
+        });
+        const bad=row.steps.find(failed);
+        row.assetStatus=evidence(opened.log);
+        row.blockedRequests=opened.log.blocked.length;
+        row.outcome=bad?.error?"blocked":bad?"failed":"passed";
+        if(bad) row.problem={step:bad.i,reason:bad.error || (bad.coveredAtTap?"covered":bad.missed?"missed":bad.expect.mismatch.join(","))};
+      } catch(e) {
+        row.outcome="blocked"; row.problem={reason:e.message.split("\n")[0]};
+      } finally {await ctx?.close();}
+      attempts.push(row); results.push(row);
+    }
+    const [first,second]=attempts;
+    if(attempts.some(r=>r.outcome!=="passed")){
+      const blocked=attempts.some(r=>r.outcome==="blocked");
+      const repeated=!blocked && first.problem && JSON.stringify(first.problem)===JSON.stringify(second.problem);
+      failures.push({device:d.name,variant:task.name,reproduced:!!repeated,blocked,problems:attempts.map(r=>r.problem)});
+      process.exitCode=blocked || process.exitCode===3 ? 3 : 1;
+    }
+    console.log(d.name,task.name,...attempts.map(r=>r.outcome));
   }
-  await browser.close();
-  save(path.join(out, `flow-${slug(name)}.json`), { tool: "ui-measure/flow", url, name, when: new Date().toISOString(), results });
-  console.log(`\nfull report: ${path.join(out, `flow-${slug(name)}.json`)}`);
-} catch (e) { console.error(e.message); process.exit(e.code === "NO_PLAYWRIGHT" || e.code === "NO_BROWSER" ? 2 : 1); }
+  const file=path.join(out,"flow-"+name+".json");
+  save(file,{tool:"ui-measure/flow",url,name,when:new Date().toISOString(),profiles,results,failures});
+  console.log("Report",file);
+} catch(e) {
+  console.error(e.message);
+  process.exitCode=["NO_PLAYWRIGHT","NO_BROWSER"].includes(e.code)?2:3;
+} finally {await browser?.close();}

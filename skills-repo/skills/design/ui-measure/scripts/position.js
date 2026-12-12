@@ -501,12 +501,22 @@
       for (let e = h, d = 0; e && e !== document.body && d < 3 && !nx; e = e.parentElement, d++) {
         for (let n = e.nextElementSibling; n && !nx; n = n.nextElementSibling) {
           const ns = css(n); if (!shown(n, ns) || /absolute|fixed/.test(ns.position)) continue;
-          const ink = inkOf(n), u = union(ink); if (u) nx = { ...u, text: ink.some(q => q.top <= u.top + 4 && q.kind === "text" && num(css(q.node.parentElement).fontSize) <= 20) };
+          const field = n.matches("input, select, textarea, button, [role=group], [role=listbox]") ? n
+            : [...n.querySelectorAll("input, select, textarea, button, [role=group], [role=listbox]")].find(x=>shown(x));
+          const ink = inkOf(n), u = union(ink);
+          if (field && (!u || R(field).top <= u.top + 4)) nx = {top:R(field).top,left:R(field).left,right:R(field).right,text:true};
+          else if (u) nx = { ...u, text: ink.some(q => q.top <= u.top + 4 && q.kind === "text" && num(css(q.node.parentElement).fontSize) <= 20) };
         }
+      }
+      if (nx && nx.text) {
+        // Retain box spacing as well as ink spacing. A collapsed margin can leave a few pixels of font leading.
+        const peer = h.nextElementSibling;
+        if (peer && shown(peer) && R(peer).top >= R(h).bottom-1 && R(peer).top <= nx.top)
+          nx.boxGap = r1(R(peer).top - R(h).bottom);
       }
       if (!nx || !nx.text || nx.top < hb - 1 || nx.right < hx.left || nx.left > hx.right) continue;   // no words under it, or the next thing sits beside it
       const gap = nx.top - hb; if (gap > 200) continue;
-      res.push({ path: __um.path(h), label: __um.label(h), text: __um.txt(h).slice(0, 40), gap: r1(gap), fs: num(st.fontSize) });
+      res.push({ path: __um.path(h), label: __um.label(h), text: __um.txt(h).slice(0, 40), gap: r1(gap), boxGap:nx.boxGap, fs: num(st.fontSize) });
     }
     return res;
   }
