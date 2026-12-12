@@ -1,5 +1,5 @@
 interface:
   display_name: "User Panel Review"
-  short_description: "Everyday users test your product and show where they quit"
+  short_description: "Walk through user tasks and verify friction"
 policy:
   allow_implicit_invocation: false

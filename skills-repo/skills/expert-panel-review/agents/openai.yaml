@@ -1,5 +1,5 @@
 interface:
   display_name: "Expert Panel Review"
-  short_description: "Senior experts test your product and rank the fixes"
+  short_description: "Verify product defects across specialist perspectives"
 policy:
   allow_implicit_invocation: false

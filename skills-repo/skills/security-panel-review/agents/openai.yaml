@@ -1,5 +1,5 @@
 interface:
   display_name: "Security Panel Review"
-  short_description: "Red teamers attack your own project and rank the fixes"
+  short_description: "Review security controls and flag evidence gaps"
 policy:
   allow_implicit_invocation: false
