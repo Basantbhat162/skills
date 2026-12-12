@@ -1,10 +1,12 @@
 # Panel Review Skills
 
-One agent reviews a product from 20 simulated perspectives by default. Each role gets a question and an individual report. You get one short decision summary backed by evidence, with uncertainties and untested areas clearly marked.
+Put a panel of 20+ distinct people in front of your product: senior experts, everyday users, or red teamers. One agent plays every one of them, each files a report, and you get back one verified, ranked fix list.
 
 Open-source [Agent Skills](https://agentskills.io) for Claude Code, Codex, ChatGPT, and any agent that loads `SKILL.md` files.
 
 ## The skills
+
+**All roles are simulated.** The default is 20, and you can request fewer or more. Each role gets a different question. The summary separates verified issues from open questions and untested areas. Security roles review supplied evidence offline.
 
 | Skill | Best for | Example decision |
 |---|---|---|
@@ -38,7 +40,7 @@ Start with `/` in Claude Code or `$` in Codex. Give the target, version, audienc
 /security-panel-review Compare the supplied export policy and sanitized release evidence. Keep the review inline.
 ```
 
-You can override the number of roles. A percentage in the brief never changes panel size. One model explores the questions in a shared session. Only the evidence can show that a problem exists. More roles do not create new test runs, participants, devices or weeks of use.
+A percentage in the brief never changes panel size. One model explores the questions in a shared session. Only the evidence can show that a problem exists. More roles do not create new test runs, participants, devices or weeks of use.
 
 ## What you get
 
