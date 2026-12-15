@@ -1,0 +1,5 @@
+interface:
+  display_name: "Disprove"
+  short_description: "Challenge each reported UI issue with fresh evidence"
+policy:
+  allow_implicit_invocation: true

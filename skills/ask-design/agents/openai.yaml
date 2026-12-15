@@ -1,0 +1,5 @@
+interface:
+  display_name: "Ask Design"
+  short_description: "Run a find-only design audit and verify the evidence"
+policy:
+  allow_implicit_invocation: true

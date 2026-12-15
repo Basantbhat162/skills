@@ -1,0 +1,5 @@
+interface:
+  display_name: "Find Function"
+  short_description: "Test control outcomes, multi-point presses and recovery"
+policy:
+  allow_implicit_invocation: true

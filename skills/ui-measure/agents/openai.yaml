@@ -1,0 +1,5 @@
+interface:
+  display_name: "UI Measure"
+  short_description: "Run browser checks and retain evidence per attempt"
+policy:
+  allow_implicit_invocation: true

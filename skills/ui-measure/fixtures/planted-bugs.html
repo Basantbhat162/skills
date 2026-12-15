@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ui-measure self-test: planted bugs and decoys</title>
+<!--
+  Every element with an id starting "bug-" is a planted bug the scripts must find.
+  Every element with an id starting "ok-" is a decoy that looks suspicious but is fine: reporting it is a false alarm.
+  expected.json lists both. Run: node ../scripts/selftest.mjs
+-->
+<style>
+  html { scroll-behavior: smooth; }
+  body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: #111; background: #fff; }
+  header { position: sticky; top: 0; z-index: 50; height: 64px; background: #fff; border-bottom: 1px solid #ddd; display: flex; align-items: center; gap: 12px; padding: 0 16px; }
+  header strong { white-space: nowrap; }
+  #bug-search-layer { position: fixed; top: 64px; left: 0; right: 0; bottom: 0; background: #fff; z-index: 45; display: none; padding: 16px; }
+  body.searching #bug-search-layer { display: block; }
+  #search { flex: 1; min-width: 0; max-width: 320px; padding: 8px; border: 1px solid #bbb; border-radius: 8px; font: inherit; }
+  main { max-width: 960px; margin: 0 auto; padding: 16px; }
+  .col > * { margin: 0 0 12px; }
+  .box { background: #eef; border: 1px solid #ccd; padding: 12px; border-radius: 8px; }
+  #bug-short-box { max-width: 70%; }
+  #ok-centred-box { max-width: 60%; margin-left: auto; margin-right: auto; }
+  .layout { display: flex; gap: 16px; align-items: flex-start; margin: 24px 0; }
+  .layout > .content { flex: 1; min-width: 0; }
+  #bug-panel { position: sticky; top: 16px; flex: 0 0 160px; background: #ffe; border: 1px solid #cc9; padding: 12px; border-radius: 8px; }
+  #ok-tall-panel { position: sticky; top: 0; flex: 0 0 160px; height: 200vh; background: #efe; border: 1px solid #9c9; padding: 12px; box-sizing: border-box; }
+  #bug-clip-text { width: 160px; white-space: nowrap; overflow: hidden; border: 1px dashed #999; }
+  #bug-wide-box { min-width: 520px; background: #fdd; padding: 8px; }
+  .card { border: 1px solid #ccc; border-radius: 8px; padding: 12px; width: 240px; max-width: 100%; box-sizing: border-box; margin: 12px 0; }
+  #bug-spill-btn { width: 120%; display: inline-block; }
+  button { font: inherit; padding: 10px 14px; border-radius: 8px; border: 1px solid #888; background: #f4f4f4; }
+  .coupon { position: relative; display: inline-block; }
+  .coupon .cover { position: absolute; inset: 0; z-index: 2; }
+  #bug-bottombar { position: fixed; left: 0; right: 0; bottom: 0; height: 72px; background: #222; color: #fff; display: flex; align-items: center; justify-content: center; z-index: 60; }
+  #bug-to-top { position: fixed; right: 16px; bottom: 20px; width: 44px; height: 44px; border-radius: 50%; background: #06f; color: #fff; z-index: 70; border: 0; padding: 0; }
+  footer { padding: 16px 16px 4px; border-top: 1px solid #ddd; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  .choice { display: flex; gap: 8px; align-items: center; padding: 16px; border: 1px solid #ccc; border-radius: 8px; cursor: pointer; width: 240px; max-width: 100%; box-sizing: border-box; }
+  #ok-fit-img { width: 120px; height: 120px; object-fit: contain; background: #eee; display: block; }
+  .stack { padding: 0; margin: 0; }
+  .stack li { border: 1px solid #ccc; margin-bottom: -1px; padding: 8px; list-style: none; }
+  .filler { color: #444; }
+  /* position checks */
+  .late-row { display: flex; align-items: center; height: 28px; }
+  .late-icon { display: inline-block; width: 0; height: 24px; background: #06f; border-radius: 6px; }
+  .late-icon.reserved { width: 24px; background: transparent; }
+  .packs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-width: 420px; margin: 12px 0; }
+  .pk { position: relative; display: grid; align-content: start; gap: 2px; padding: 10px; border: 1px solid #ccc; border-radius: 10px; font-size: 14px; line-height: 1.3; }
+  .packs.centred .pk { align-content: center; }
+  .pk .ribbon { position: absolute; top: -8px; right: 6px; font-size: 12px; background: #fc0; padding: 0 4px; border-radius: 4px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; max-width: 480px; margin: 12px 0; }
+  .tile { min-height: 64px; border: 1px solid #ccc; border-radius: 10px; padding: 10px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; max-width: 190px; margin: 12px 0; }
+  .chip { padding: 4px 10px; border-radius: 99px; background: #eef; font-size: 13px; }
+  .rating { display: inline-flex; align-items: center; gap: 6px; margin: 8px 16px 8px 0; }
+  #bug-icon-low { position: relative; top: 4px; }
+  .rating.capfit { display: inline-block; }
+  .rating.capfit svg { vertical-align: calc(0.5cap - 8px); }   /* the icon's middle on the middle of the capitals */
+  .ilist { list-style: none; padding: 0; margin: 12px 0; max-width: 340px; }
+  .ilist li { display: flex; align-items: flex-start; gap: 8px; font: 15px/1.8 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 6px 0; }
+  .ilist svg { flex: none; }
+  .ilist .lic { flex: none; height: 1lh; display: flex; align-items: center; }
+  .sp-card { border: 1px solid #ccc; border-radius: 12px; padding: 16px; max-width: 420px; box-sizing: border-box; margin: 12px 0; }
+  .sp-card h3 { margin: 0; font-size: 18px; line-height: 1.3; }
+  .sp-card p { margin: 0; }
+  .sp-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .sp-tile { border: 1px solid #ccc; border-radius: 8px; padding: 10px; }
+  .sp-step { border-top: 1px solid #ccc; margin-top: 4px; padding-top: 16px; }
+  .sp-step.even { margin-top: 16px; }
+  .sp-next { border-top: 1px solid #ccc; margin-top: 28px; padding-top: 12px; }
+  .sp-in { border-top: 1px solid #ccc; margin-top: 12px; padding-top: 12px; }
+  .sp-full { border: 0; border-top: 1px solid #ccc; margin: 12px -16px; }
+  .sp-uline { border-bottom: 1px solid #ccc; padding-bottom: 4px; margin: 0 0 12px !important; }
+  .faq2, .faq1 { list-style: none; padding: 0; margin: 12px 0; }
+  .faq2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 56px; max-width: 900px; }
+  .faq1 { max-width: 420px; }
+  .faq2 li, .faq1 li { border-top: 1px solid #ddd; padding: 12px 0; }
+  .wc-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; max-width: 480px; margin: 12px 0; }
+  .wc { grid-column: span 2; border: 1px solid #ccc; border-radius: 8px; padding: 10px; }
+  .wc.wide { grid-column: span 3; }
+  .wc.feature { grid-column: 1 / -1; }
+  .hg { font-size: 22px; line-height: 1.25; margin: 16px 0 12px; }
+  .hg.scaled { font-size: clamp(20px, 1.2rem + 1vw, 30px); margin-bottom: 0.6em; }
+  @media (min-width: 1000px) { .hg.phone-fix { margin-bottom: 44px; } }
+  .dock { display: flex; align-items: center; justify-content: space-between; gap: 8px; max-width: 360px; height: 60px; box-sizing: border-box; padding: 0 8px 0 12px; border-radius: 18px; background: #f2f4ff; margin: 12px 0; }
+  .dock button { height: 44px; border-radius: 13px; background: #06f; color: #fff; border: 0; padding: 0 16px; }
+  .dock.pill { border-radius: 30px; }
+  .dock.pill button { border-radius: 22px; }
+  .field { display: flex; align-items: flex-start; gap: 6px; max-width: 200px; padding: 4px 6px 8px 8px; border: 1px solid #bbb; border-radius: 12px; margin: 12px 0; }
+  .field input { flex: 1; min-width: 0; border: 0; font: inherit; padding: 8px 4px; }
+  .field button { height: 36px; padding: 0 12px; border-radius: 8px; background: #eee; border: 1px solid #999; }
+  .mini { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0; }
+  .mini button { width: 110px; }
+  .hint { width: 150px; font: inherit; padding: 8px; border: 1px solid #888; border-radius: 8px; margin: 4px 8px 4px 0; }
+  .rowsx { max-width: 360px; margin: 12px 0; }
+  .rx { display: flex; border: 1px solid #ccc; border-radius: 8px; margin-bottom: 6px; }
+  .rx > span { padding: 8px 10px; }
+  .rx .cell { border-left: 1px solid #ccc; }
+  .rowsx.fixed .rx > span:first-child { flex: 0 0 130px; box-sizing: border-box; }
+  .rowsx.fixed .rx .cell { flex: 0 0 60px; box-sizing: border-box; }
+  .side { position: sticky; top: 80px; flex: 0 0 180px; border: 1px solid #ccc; border-radius: 10px; padding: 12px; background: #fafafa; }
+  #ok-scroll-sticky { max-height: calc(100vh - 96px); overflow-y: auto; box-sizing: border-box; }
+</style>
+</head>
+<body>
+<a href="#ok-main" id="ok-skip-link">Skip to content</a>
+<style>
+  /* slides in over 0.5 s when it gets focus: measured too early, it looks hidden */
+  #ok-skip-link { position: fixed; left: 8px; top: 8px; z-index: 200; background: #fff; padding: 8px 12px; border: 2px solid #06f; transform: translateY(-200%); transition: transform .5s; }
+  #ok-skip-link:focus { transform: none; }
+</style>
+<header>
+  <strong>Planted shop</strong>
+  <input id="search" type="search" placeholder="Search" aria-label="Search">
+  <a id="ok-next-link" href="other-page.html">Next page</a>
+</header>
+<div id="bug-search-layer" role="dialog" aria-label="Search results">Search results appear here.</div>
+
+<main>
+  <h1>Self-test page</h1>
+  <p class="filler">This page hides one example of each bug the scripts look for, next to look-alikes that are fine.</p>
+  <!-- a load jump: the icon gets its width late and pushes the words right; the look-alike keeps room for its icon -->
+  <div class="late-row"><span id="bug-late-icon" class="late-icon"></span><span id="bug-shifted">Delivery in 2 to 5 minutes</span></div>
+  <div class="late-row"><span id="ok-reserved-icon" class="late-icon reserved"></span><span id="ok-steady-text">Delivery in 2 to 5 minutes</span></div>
+  <script>
+    setTimeout(() => { document.getElementById("bug-late-icon").style.width = "24px"; document.getElementById("ok-reserved-icon").style.background = "#06f"; }, 700);
+  </script>
+
+  <section class="col">
+    <div class="box">Full-width box one: the right edge every box in this column should share.</div>
+    <div class="box" id="bug-short-box">Short box: a max-width leaves its right edge short of its siblings.</div>
+    <div class="box">Full-width box two.</div>
+    <div class="box" id="ok-centred-box">A narrower box centred on purpose.</div>
+  </section>
+
+  <div role="tablist" style="display:flex;gap:8px;margin:12px 0">
+    <button role="tab" id="ok-selected-tab" aria-selected="true" type="button">Overview</button>
+    <button role="tab" aria-selected="false" type="button" onclick="this.setAttribute('aria-selected','true');this.previousElementSibling.setAttribute('aria-selected','false')">Specs</button>
+  </div>
+  <div style="position:relative;width:240px;max-width:100%;margin:12px 0">
+    <label for="ok-float-input" id="ok-float-label" style="position:absolute;left:12px;top:12px;color:#666">Email address</label>
+    <input id="ok-float-input" type="email" style="position:relative;z-index:1;background:transparent;width:100%;box-sizing:border-box;padding:12px;font:inherit;border:1px solid #888;border-radius:8px">
+  </div>
+  <a href="#ok-kbd-only" id="ok-kbd-only" style="position:relative;display:inline-block;padding:8px;pointer-events:none;opacity:1">Keyboard-only shortcut</a>
+  <div style="display:flex;gap:12px;align-items:center;margin:12px 0">
+    <div id="ok-spinner" style="width:20px;height:20px;background:#06f"></div>
+    <button id="ok-pause" type="button">Pause animation</button>
+  </div>
+  <script>
+    const spin = document.getElementById("ok-spinner").animate([{ transform: "rotate(0)" }, { transform: "rotate(360deg)" }], { duration: 2000, iterations: Infinity });
+    document.getElementById("ok-pause").onclick = () => spin.playState === "running" ? spin.pause() : spin.play();   // no change to the HTML at all
+  </script>
+  <div style="display:flex;gap:12px;margin:12px 0">
+    <img id="bug-stretched-img" alt="Product photo" width="120" height="120">
+    <img id="ok-svg-img" alt="Logo" width="120" height="120" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='100'%3E%3Crect width='200' height='100' fill='%2306f'/%3E%3C/svg%3E">
+  </div>
+  <script>
+    const cv = document.createElement("canvas"); cv.width = 200; cv.height = 100;   // a 2:1 photo squeezed into a square
+    const cx = cv.getContext("2d"); cx.fillStyle = "#c33"; cx.fillRect(0, 0, 200, 100); cx.fillStyle = "#fff"; cx.fillRect(80, 30, 40, 40);
+    document.getElementById("bug-stretched-img").src = cv.toDataURL("image/png");
+  </script>
+  <div id="ok-scroll-table" tabindex="0" role="region" aria-label="Bonus table" style="overflow-x:auto;max-width:100%;margin:12px 0;border:1px solid #ccc">
+    <table style="width:100%;border-collapse:collapse"><tr><th>Pack</th><th>Bonus</th></tr><tr><td>100</td><td>+55</td></tr></table>
+  </div>
+  <p style="width:180px;margin:12px 0">Read <a href="#terms" id="ok-wrapped-link">the full terms and conditions of sale</a> <a href="#privacy" id="ok-next-to-wrapped">and privacy</a> today.</p>
+  <div id="ok-kbd-menu" style="position:relative;margin:12px 0">
+    <button type="button" aria-expanded="false" onclick="this.setAttribute('aria-expanded', this.getAttribute('aria-expanded') !== 'true')">Products menu</button>
+    <div class="kbd-panel"><a href="#themes">Themes</a> <a href="#domains">Domains</a></div>
+  </div>
+  <style>
+    /* a menu that shows on keyboard focus but ignores the mouse: hit-testing looks straight through it */
+    .kbd-panel { position: absolute; top: 100%; left: 0; z-index: 30; background: #fff; border: 1px solid #ccc; padding: 8px; display: flex; gap: 12px; opacity: 0; pointer-events: none; transition: opacity .3s; }
+    #ok-kbd-menu:focus-within .kbd-panel { opacity: 1; }
+  </style>
+  <div id="ok-padded-chip" style="width:40px;padding:6px 16px;overflow:hidden;box-sizing:border-box;white-space:nowrap;font-size:12px;background:#335;color:#fff">PSP</div>
+  <div id="bug-clip-text">This label is far too long for its fixed-width box and gets cut off</div>
+  <div id="bug-wide-box">A box with min-width 520px: wider than a phone screen.</div>
+
+  <div class="card">
+    <p>Card with a button that sticks out of it.</p>
+    <button id="bug-spill-btn" type="button" onclick="this.textContent = 'Added'">Add to cart</button>
+  </div>
+
+  <div class="card" style="display:flex;justify-content:space-between;align-items:center">
+    <span>Menu row whose icon button's invisible box pokes 5px out, while the icon stays inside</span>
+    <button id="ok-ghost-btn" type="button" aria-label="Open menu" aria-expanded="false" onclick="this.setAttribute('aria-expanded', this.getAttribute('aria-expanded') !== 'true')" style="background:none;border:0;padding:10px;margin-right:-18px;flex:none">&#9776;</button>
+  </div>
+
+  <div class="card">
+    <a id="ok-tip-link" href="#guide" style="display:inline-flex;position:relative">Buying guide<span style="position:absolute;left:260px;top:0;white-space:nowrap;visibility:hidden">A hidden tooltip, far to the right</span></a>
+  </div>
+
+  <div class="card">
+    <button id="ok-cropped-pic" type="button" onclick="this.setAttribute('aria-pressed','true')" style="display:block;width:100%;background:none;border:0;padding:0;text-align:left;font:inherit">
+      <span style="display:block;overflow:hidden;height:60px"><svg width="420" height="60" aria-hidden="true"><rect width="420" height="60" fill="#9cf"/></svg></span>
+      A card-button whose wide picture is cropped by its frame
+    </button>
+  </div>
+
+  <div class="card">
+    <p>Coupon</p>
+    <span class="coupon"><button id="bug-coupon-btn" type="button" onclick="this.textContent = 'Applied'">Apply coupon</button><span class="cover"></span></span>
+  </div>
+
+  <p>
+    <button id="bug-load-more" type="button">Load more</button>
+    <button id="ok-toggle" type="button" onclick="this.textContent = this.textContent === 'Show more' ? 'Show less' : 'Show more'">Show more</button>
+    <button id="ok-subscribe" type="button" onclick="fetch('https://example.invalid/subscribe', { method: 'POST', body: 'x' }).catch(() => {})">Subscribe</button>
+  </p>
+
+  <details id="ok-details"><summary>Delivery questions</summary><p>Answers here.</p></details>
+
+  <label class="choice" id="ok-choice"><input type="radio" name="pack" id="ok-radio"> Pack A (the whole card is the tap target)</label>
+  <p>Rated 5 <span class="sr-only" id="ok-sr">out of 5 stars, screen-reader text</span></p>
+  <img id="ok-fit-img" alt="Wide picture shown whole" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='150'%3E%3Crect width='300' height='150' fill='%2399c'/%3E%3C/svg%3E">
+  <ul class="stack" id="ok-stack"><li>Bordered row one</li><li>Bordered row two</li><li>Bordered row three</li></ul>
+
+  <div style="position:relative" id="ok-ghost-title"><h2 style="margin:0">Grow faster</h2><h2 aria-hidden="true" style="position:absolute;top:0;left:2px;margin:0;color:rgba(0,0,255,.4)">Grow faster</h2></div>
+  <div style="position:relative;margin:16px 0" id="ok-drawer-demo"><p style="margin:0">Card number 4242 4242 4242 4242</p><p style="margin:0">Name on card</p>
+    <div style="position:absolute;top:8px;left:24px;right:0;background:#fff;border:1px solid #ccc;padding:4px">Drawer over the fields, on purpose</div></div>
+
+  <form onsubmit="return false" style="margin:16px 0">
+    <label for="email">Email</label> <input id="email" type="email" required>
+    <button id="ok-submit" type="submit">Join</button>
+  </form>
+
+  <h2>Position checks</h2>
+  <p><a href="#bug-jump-target" id="bug-jump-link">See the reviews</a> · <a href="#ok-jump-target" id="ok-jump-link">See delivery times</a></p>
+
+  <!-- three cards share a row height; the third has one line less and stacks its content at the top -->
+  <div class="packs">
+    <div class="pk"><b>100</b><span>Monthly</span><span>$9</span></div>
+    <div class="pk"><b>250</b><span>Monthly</span><span>$19</span></div>
+    <div class="pk" id="bug-offcentre-card"><b>Day pass</b><span>$5</span></div>
+  </div>
+  <div class="packs centred">
+    <div class="pk"><b>100</b><span>Monthly</span><span>$9</span><span class="ribbon">Popular</span></div>
+    <div class="pk"><b>250</b><span>Monthly</span><span>$19</span></div>
+    <div class="pk" id="ok-centred-card"><b>Day pass</b><span>$5</span></div>
+  </div>
+  <!-- one card has a line the others lack: the row grows and the others get empty space -->
+  <div class="packs">
+    <div class="pk" id="bug-extra-line"><b>1 seat</b><span>Monthly</span><span class="note">20 GB of storage</span><span>$15</span></div>
+    <div class="pk"><b>2 seats</b><span>Monthly</span><span>$29</span></div>
+    <div class="pk"><b>4 seats</b><span>Monthly</span><span>$55</span></div>
+  </div>
+  <!-- four tiles in three columns leave one alone; a last tile spanning the row, and wrapping chips, are fine -->
+  <div class="tiles"><div class="tile">Starter</div><div class="tile">Plus</div><div class="tile">Pro</div><div class="tile" id="bug-orphan">Max</div></div>
+  <div class="tiles"><div class="tile">Starter</div><div class="tile">Plus</div><div class="tile">Pro</div><div class="tile" id="ok-wide-last" style="grid-column: 1 / -1">All plans compared</div></div>
+  <div class="chips"><span class="chip">Fast</span><span class="chip">Safe</span><span class="chip">Cheap</span><span class="chip" id="ok-chip-alone">Trusted seller</span></div>
+  <!-- an icon 4px below the middle of its words, and one placed on the middle of the capitals -->
+  <p class="rating"><svg id="bug-icon-low" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 1l2.2 4.6 5 .7-3.6 3.5.9 5L8 12.4 3.5 14.8l.9-5L.8 6.3l5-.7z" fill="#f5a623"/></svg><span>Top rated</span></p>
+  <p class="rating capfit"><svg id="ok-icon-centred" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 1l2.2 4.6 5 .7-3.6 3.5.9 5L8 12.4 3.5 14.8l.9-5L.8 6.3l5-.7z" fill="#f5a623"/></svg> <span>Top rated</span></p>
+  <!-- a list of rules with an icon each: one icon sits at the top of its first line, one on its middle -->
+  <ul class="ilist">
+    <li><svg id="bug-list-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#2a9d8f"/></svg><span>Every order counts toward the reward, including orders paid in the app or on the website.</span></li>
+    <li><span class="lic"><svg id="ok-list-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#2a9d8f"/></svg></span><span>The reward is added to your account within one day, and you can see it on your orders page.</span></li>
+  </ul>
+  <!-- buttons tucked into rounded boxes: corners rounder than the box allows; uneven space; and a pill that is right -->
+  <div class="dock"><span>$19 · 250 credits</span><button id="bug-dock-btn" type="button" onclick="this.textContent = 'Added'">Buy now</button></div>
+  <div class="dock pill"><span>$19 · 250 credits</span><button id="ok-pill-btn" type="button" onclick="this.textContent = 'Added'">Buy now</button></div>
+  <div class="field"><input id="ok-phone" type="tel" placeholder="Phone" aria-label="Phone"><button id="bug-field-btn" type="button" onclick="this.textContent = 'Sent'">Verify</button></div>
+  <!-- a two-word button label breaking onto two lines; a long sentence-like label may wrap -->
+  <div class="mini"><button id="bug-label-wrap" type="button" onclick="this.textContent = 'Chosen'">Yearly plans</button><button id="ok-long-label" type="button" onclick="this.textContent = 'Opened'">Read the full delivery and refund rules</button></div>
+  <!-- spacing: a line stuck 4px under the boxes above it, a line with 28px above and 12px below, one line running edge to
+       edge where every other line in a card stops at the padding; and lines that are fine -->
+  <div class="sp-card"><div class="sp-tiles"><div class="sp-tile">Monthly</div><div class="sp-tile">Yearly</div></div>
+    <div class="sp-step" id="bug-cramped-line"><h3>Review and pay</h3><p>No plan chosen yet</p></div></div>
+  <div class="sp-card"><div class="sp-tiles"><div class="sp-tile">Monthly</div><div class="sp-tile">Yearly</div></div>
+    <div class="sp-step even" id="ok-even-line"><h3>Review and pay</h3><p>No plan chosen yet</p></div></div>
+  <div class="sp-card"><p>Where do I find my order number?</p><div class="sp-next" id="bug-uneven-line"><h3>Contact details</h3></div></div>
+  <div class="sp-card"><h3 class="sp-uline" id="ok-heading-rule">Delivery</h3><p>Most orders arrive in five minutes.</p>
+    <div class="sp-in" id="ok-inset-line"><p>Refunds go back to the card you paid with.</p></div></div>
+  <div class="sp-card"><p>Pay by card or bank transfer.</p><hr class="sp-full" id="bug-mixed-line"><p>Every payment is encrypted.</p></div>
+  <!-- row lines of a two-column list break at the gap between the columns; a one-column list is fine -->
+  <ul class="faq2" id="bug-split-lines"><li>How do I pay?</li><li>Can I get a refund?</li><li>When will it arrive?</li><li>Is it safe?</li><li>Can I change my order?</li><li>How do I get help?</li></ul>
+  <ul class="faq1" id="ok-one-column"><li>How do I pay?</li><li>Can I get a refund?</li><li>When will it arrive?</li></ul>
+  <!-- two cards stretched wider than the six around them in the same grid; one feature card across the row is fine -->
+  <div class="wc-grid"><div class="wc">Basic</div><div class="wc">Plus</div><div class="wc">Pro</div><div class="wc">Team</div><div class="wc">Studio</div><div class="wc">School</div>
+    <div class="wc wide" id="bug-wide-card">Family</div><div class="wc wide">Business</div></div>
+  <div class="wc-grid"><div class="wc feature" id="ok-featured-card">All plans include support</div><div class="wc">Basic</div><div class="wc">Plus</div><div class="wc">Pro</div></div>
+  <!-- a heading whose gap to its text was fixed for phones only (44px on computers), and one that grows with its size -->
+  <h2 class="hg phone-fix" id="bug-heading-gap">Plans, explained</h2><p>Every plan can be changed or cancelled at any time.</p>
+  <h2 class="hg scaled" id="ok-heading-scaled">Payments, explained</h2><p>Every payment is checked before the order is sent.</p>
+  <!-- a field hint too long for its field, and one that fits -->
+  <input id="bug-placeholder-cut" class="hint" type="text" placeholder="Enter your order number (8 to 10 digits)" aria-label="Order number">
+  <input id="ok-placeholder" class="hint" type="text" placeholder="Order no." aria-label="Order number again">
+  <!-- rows whose dividers wander because each row sizes its own columns; fixed columns keep them in line -->
+  <div class="rowsx" id="bug-dividers"><div class="rx"><span>Basic plan</span><span class="cell">$9</span><span class="cell">+10</span></div><div class="rx"><span>Family plan XL</span><span class="cell">$19</span><span class="cell">+25</span></div></div>
+  <div class="rowsx fixed" id="ok-fixed-cols"><div class="rx"><span>Basic plan</span><span class="cell">$9</span><span class="cell">+10</span></div><div class="rx"><span>Family plan XL</span><span class="cell">$19</span><span class="cell">+25</span></div></div>
+
+  <!-- jump targets: one lands under the 64px sticky header, one keeps room for it -->
+  <h2 id="bug-jump-target">Reviews</h2>
+  <p class="filler">Buyers' reviews would be here.</p>
+  <h2 id="ok-jump-target" style="scroll-margin-top: 80px">Delivery times</h2>
+  <p class="filler">Delivery times would be here.</p>
+
+  <!-- a sticky order card taller than a 900px window: its Pay button stays below the window while it is stuck -->
+  <div class="layout">
+    <aside id="bug-tall-sticky" class="side"><strong>Your order</strong><p class="filler" style="height:760px">Pack, account and payment details.</p><button id="bug-tall-pay" type="button" onclick="this.textContent = 'Paying'">Pay now</button></aside>
+    <div class="content"><p class="filler" style="height:2000px">Content beside the order card.</p></div>
+  </div>
+  <div class="layout">
+    <aside id="ok-scroll-sticky" class="side"><strong>Your order</strong><p class="filler" style="height:760px">Pack, account and payment details.</p><button type="button" onclick="this.textContent = 'Paying'">Pay now</button></aside>
+    <div class="content"><p class="filler" style="height:2000px">This order card scrolls inside itself, so its button can be reached.</p></div>
+  </div>
+
+  <div class="layout">
+    <aside id="bug-panel"><strong>Order summary</strong><br>Sticks 16px from the top, under a 64px header.</aside>
+    <div class="content">
+      <p class="filler">Long content so the summary panel has room to stick while you scroll.</p>
+      <p class="filler" style="height:1400px">…</p>
+    </div>
+  </div>
+
+  <div class="layout">
+    <aside id="ok-tall-panel">A panel taller than the window: sliding under the header is expected.</aside>
+    <div class="content"><p class="filler" style="height:1800px">More long content.</p></div>
+  </div>
+</main>
+
+<footer>
+  <p>Shop footer</p>
+  <p id="bug-last-line">Last line of the page: it stays under the bottom bar because the page has no room for the bar.</p>
+</footer>
+
+<nav id="bug-bottombar">Bottom bar</nav>
+<button id="bug-to-top" type="button" aria-label="Back to top" onclick="window.scrollTo({ top: 0 })">↑</button>
+
+<script>
+  const s = document.getElementById("search");
+  s.addEventListener("focus", () => document.body.classList.add("searching"));          // opens the layer
+  document.addEventListener("keydown", e => { if (e.key === "Escape") document.body.classList.remove("searching"); });
+  // the bug: nothing closes the layer when focus moves on
+</script>
+</body>
+</html>

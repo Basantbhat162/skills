@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Review checks</title>
+<style>
+  body {margin:16px; color:#151515; background:white; font:16px/1.4 Arial,sans-serif}
+  h2,p {margin:0}
+  h2 {margin:8px 0; font-size:20px}
+  @media(min-width:1000px){#collapse{margin-bottom:0} #grow{margin-bottom:40px}}
+  button,input {display:block; height:48px; box-sizing:border-box; width:220px; margin:0; font:inherit}
+  button {background:white; color:black; border:1px solid; padding:4px}
+  button:focus-visible {outline:3px solid blue}
+  #moving:focus {outline:none}
+  #stable:hover {background:#eee}
+  #hint {height:18px; font-size:12px}
+  #faint {color:#888}
+  .peer {border:1px solid; padding:6px}
+  #odd {margin-left:3px; border-radius:8px}
+  #spaced {width:88px; height:24px; overflow:hidden}
+  #watch {width:200px}
+  @keyframes travel {from,to {transform:translateX(0)} 50% {transform:translateX(40px)}}
+  .go #watch, .go #calm {animation:travel 0.4s linear}
+  @media(prefers-reduced-motion:reduce){.go #calm{animation:none}}
+</style>
+<h2 id="collapse">Your details</h2>
+<input id="field" aria-label="Details">
+<div id="hint" hidden>Enter a longer value</div>
+<button id="moving">Check</button>
+<button id="stable">Continue</button>
+<output id="done">Waiting</output>
+<h2 id="grow">Other choices</h2>
+<p id="faint">Normal text</p>
+<h2 id="even">Summary</h2>
+<p id="similar">Summary</p>
+<p id="spaced">Two words</p>
+<section>
+  <div id="one" class="peer">First</div>
+  <div id="two" class="peer">Second</div>
+  <div id="odd" class="peer">Third</div>
+  <div class="peer" aria-selected="true">Selected</div>
+</section>
+<button id="annual">Annual</button>
+<input id="plan" aria-label="Current plan" value="Monthly" readonly>
+<button id="slow">Details</button>
+<button id="animate">Show</button>
+<div id="watch">Moving text</div>
+<div id="calm">Other text</div>
+<button disabled>Unavailable</button>
+<script>
+const byId=id=>document.getElementById(id);
+byId("field").onblur=()=>{if(byId("field").value==="x")byId("hint").hidden=false};
+for(const id of ["moving","stable"]) byId(id).onclick=()=>byId("done").textContent="Ready";
+byId("annual").onclick=()=>document.body.dataset.track="annual";
+byId("slow").onclick=()=>setTimeout(()=>byId("done").textContent="Details open",1500);
+byId("animate").onclick=()=>{document.body.classList.add("go");byId("done").textContent="Shown"};
+</script>
+</html>

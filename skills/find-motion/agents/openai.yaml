@@ -1,0 +1,5 @@
+interface:
+  display_name: "Find Motion"
+  short_description: "Trace movement, overlap and reduced-motion behavior"
+policy:
+  allow_implicit_invocation: true
