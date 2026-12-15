@@ -12,4 +12,4 @@ npx skills add Basantbhat162/skills --skill capture-link --copy
 
 Use `/capture-link` in Claude Code or `$capture-link` in Codex. Paste one or many links. The agent creates `Sources/` in your working directory.
 
-Public links alone may provide limited metadata. Use authorized files for local transcription and visual review, or connect eligible platform accounts. [See what each option includes.](capture-link/#use)
+Connect the YouTube Data API for YouTube links and the Instagram Graph API for Instagram links. [Set up your connections](capture-link/references/setup.md).

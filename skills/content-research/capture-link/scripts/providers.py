@@ -147,58 +147,47 @@ def fetch(endpoint, params=None, headers=None, kind="json", dest=None):
         raise ValueError("Provider unavailable or returned invalid data.") from None
 
 
-def youtube(url, vid, notes, no_api=False):
+def youtube(vid, notes):
     root = "https://www.googleapis.com/youtube/v3/"
-    key = "" if no_api else credential("youtube")
-    if key:
-        headers = {"X-Goog-Api-Key": key}
+    key = credential("youtube")
+    if not key:
+        raise ValueError("YouTube Data API key required. Run --setup youtube privately.")
+    headers = {"X-Goog-Api-Key": key}
+    try:
+        items = fetch(
+            root + "videos",
+            {"id": vid, "part": "snippet,statistics,contentDetails"},
+            headers,
+        )["items"]
+        if not items or items[0]["id"] != vid:
+            raise ValueError("Video not returned by YouTube.")
+        item = items[0]
+        snippet, stats = item["snippet"], item.get("statistics", {})
+        cid = snippet["channelId"]
+        meta = dict(
+            provider="YouTube Data API",
+            title=snippet["title"],
+            description=snippet.get("description"),
+            channel=snippet.get("channelTitle"),
+            channel_url="https://www.youtube.com/channel/" + cid,
+            published=snippet.get("publishedAt"),
+            duration=item["contentDetails"].get("duration"),
+            likes=stats.get("likeCount"),
+            views=stats.get("viewCount"),
+            comments=stats.get("commentCount"),
+            language=snippet.get("defaultAudioLanguage"),
+            thumbnail_url=snippet.get("thumbnails", {}).get("high", {}).get("url"),
+        )
         try:
-            items = fetch(
-                root + "videos",
-                {"id": vid, "part": "snippet,statistics,contentDetails"},
-                headers,
-            )["items"]
-            if not items or items[0]["id"] != vid:
-                raise ValueError("Video not returned by YouTube.")
-            item = items[0]
-            snippet, stats = item["snippet"], item.get("statistics", {})
-            cid = snippet["channelId"]
-            meta = dict(
-                provider="YouTube Data API",
-                title=snippet["title"],
-                description=snippet.get("description"),
-                channel=snippet.get("channelTitle"),
-                channel_url="https://www.youtube.com/channel/" + cid,
-                published=snippet.get("publishedAt"),
-                duration=item["contentDetails"].get("duration"),
-                likes=stats.get("likeCount"),
-                views=stats.get("viewCount"),
-                comments=stats.get("commentCount"),
-                language=snippet.get("defaultAudioLanguage"),
-                thumbnail_url=snippet.get("thumbnails", {}).get("high", {}).get("url"),
-            )
-            try:
-                channels = fetch(root + "channels", {"id": cid, "part": "statistics"}, headers)[
-                    "items"
-                ]
-                values = channels[0]["statistics"]
-                if not values.get("hiddenSubscriberCount"):
-                    meta["subscribers"] = values.get("subscriberCount")
-            except (ValueError, KeyError, IndexError):
-                notes.append("Channel statistics unavailable.")
-            return meta
-        except (ValueError, KeyError):
-            notes.append("YouTube metadata lookup failed. Check API access, visibility and quota.")
-    else:
-        notes.append("Using public YouTube metadata without an API key.")
-    item = fetch("https://www.youtube.com/oembed", {"url": url, "format": "json"})
-    return dict(
-        provider="YouTube oEmbed",
-        title=item.get("title"),
-        channel=item.get("author_name"),
-        channel_url=item.get("author_url"),
-        thumbnail_url=item.get("thumbnail_url"),
-    )
+            channels = fetch(root + "channels", {"id": cid, "part": "statistics"}, headers)["items"]
+            values = channels[0]["statistics"]
+            if not values.get("hiddenSubscriberCount"):
+                meta["subscribers"] = values.get("subscriberCount")
+        except (ValueError, KeyError, IndexError):
+            notes.append("Channel statistics unavailable.")
+        return meta
+    except KeyError:
+        raise ValueError("Incomplete YouTube Data API response.") from None
 
 
 def authorized_captions(vid, language, hint=None):
@@ -240,7 +229,7 @@ class PostHead(HTMLParser):
             self.tags.setdefault(data.get("property"), data.get("content") or "")
 
 
-def post_preview(url, code):
+def post_author(url, code):
     """Use only public link-preview tags. Require an exact post ID before attributing it."""
     head = PostHead()
     head.feed(fetch(url, kind="head").split("</head>", 1)[0])
@@ -255,39 +244,7 @@ def post_preview(url, code):
         handle = match[1] if match else ""
     if not re.fullmatch(r"[A-Za-z0-9_.]{1,30}", handle):
         raise ValueError("No public author.")
-    return handle, summary, head.tags.get("og:image")
-
-
-def instagram_source(url, code, handle, notes, smart, no_api):
-    author = summary = cover = None
-    if smart:
-        try:
-            author, summary, cover = post_preview(url, code)
-        except (ValueError, OSError):
-            pass
-    if not no_api:
-        try:
-            data, parts = instagram(code, handle or author, notes, smart)
-        except ValueError as exc:
-            notes.append(str(exc))
-        else:
-            return data, parts, cover
-    if author:
-        notes.append("Public post preview only. Text may be truncated. No verified API metrics.")
-        return (
-            dict(
-                provider="Instagram public preview",
-                channel=author,
-                channel_url=f"https://www.instagram.com/{author}/",
-                title=f"@{author} · {code}",
-                description=summary,
-            ),
-            [],
-            cover,
-        )
-    if smart and not handle:
-        notes.append("Creator unavailable. Retry with a known @username or authorized files.")
-    return {}, [], None
+    return handle
 
 
 GRAPH = "https://graph.facebook.com/v25.0/"
@@ -324,7 +281,7 @@ def connected_account(token):
 def check_instagram():
     token = credential("instagram")
     if not token:
-        print("Instagram is optional. Public previews available without a connection.")
+        print("Instagram API token required. Run --setup instagram privately.")
         return 3
     headers = {"Authorization": "Bearer " + token}
     permissions = fetch(GRAPH + "me/permissions", headers=headers)
@@ -351,26 +308,27 @@ def check_instagram():
     return 0
 
 
-def instagram(code, handle, notes, smart=False):
+def instagram(url, code, handle, notes, smart=False):
     token = credential("instagram")
     if not token:
-        raise ValueError("Instagram is optional. No connection configured.")
+        raise ValueError("Instagram API token required. Run --setup instagram privately.")
     account = connected_account(token)
     if handle and not re.fullmatch(r"[A-Za-z0-9_.]{1,30}", handle):
         raise ValueError("Provide a valid Instagram account name.")
     root = GRAPH + account
     headers = {"Authorization": "Bearer " + token}
     fields = "id,permalink,username,caption,timestamp,like_count,comments_count,media_type,media_url,children{media_type,media_url}"
-    if smart and handle:
-        # A self-lookup via Business Discovery can miss posts on the connected account.
-        try:
-            if (
-                fetch(root, {"fields": "username"}, headers).get("username", "").lower()
-                == handle.lower()
-            ):
-                handle = None
-        except ValueError:
-            pass
+    if smart:
+        owner = fetch(root, {"fields": "username"}, headers).get("username")
+        if not owner:
+            raise ValueError("Instagram profile unavailable. Run --check-instagram.")
+        if not handle:
+            try:
+                handle = post_author(url, code)
+            except (ValueError, OSError):
+                pass  # Still allow an exact match on the connected account.
+        if handle and owner.lower() == handle.lower():
+            handle = None
     cursor = ""
     for _ in range(16):
         page = "media.limit(25)"

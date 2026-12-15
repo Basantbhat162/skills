@@ -36,7 +36,7 @@ For **Capture Link**, paste the following into a coding agent with local file an
 
 > Install only capture-link from https://github.com/Basantbhat162/skills in this project. Verify its scripts, then use it on the links I provide.
 
-Run `/capture-link` in Claude Code or `$capture-link` in Codex with your links. Open `Sources/Library.md` for results. For transcripts and visual samples, supply authorized files or connect a supported account. [See access limits and setup](skills/content-research/capture-link/references/setup.md).
+Run `/capture-link` in Claude Code or `$capture-link` in Codex with your links. Open `Sources/Library.md` for results. YouTube requires a YouTube Data API key. Instagram requires an Instagram Graph API connection. [See access limits and setup](skills/content-research/capture-link/references/setup.md).
 
 If Claude Code already knows which local demo you’re working on, type one command.
 

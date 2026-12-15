@@ -1,4 +1,4 @@
-"""Create a verified source library using standard Python and optional local media tools."""
+"""Capture sources with a YouTube Data API key or Instagram Graph API connection."""
 
 import argparse
 import hashlib
@@ -62,7 +62,7 @@ def hashes(folder):
 def input_signature(a):
     """Compare invocation and attachments without keeping paths or private credentials."""
     options = [
-        a.offline,
+        False,  # Preserve signatures for previously authenticated inputs.
         a.focus,
         a.whisper,
         a.handle,
@@ -70,8 +70,8 @@ def input_signature(a):
         a.language,
         a.instagram_media,
     ]
-    if a.smart or a.no_api:
-        options.extend([a.smart, a.no_api])
+    if a.smart:
+        options.extend([True, False])
     h = hashlib.sha256(json.dumps(options).encode())
     for filename in a.media + ([a.transcript] if a.transcript else []):
         file = Path(filename)
@@ -114,7 +114,7 @@ def report(folder, item):
     if item["notes"] or not item["visual_files"]:
         status = "partial"
     if not item["visual_files"] and not item["transcript_source"]:
-        status = "metadata only" if item.get("provider") else "link only"
+        status = "metadata only"
     item["status"] = status
     item["visual_status"] = (
         ("notes recorded" if seen else "inspection pending")
@@ -253,7 +253,7 @@ def captions(folder, item, a, video):
     return rows
 
 
-def process_media(folder, item, a, parts, rows, video, cover):
+def process_media(folder, item, a, parts, rows, video):
     notes = item["notes"]
     media = [(i, Path(p).resolve()) for i, p in enumerate(a.media, 1)]
     samples, texts, files = [], [], []
@@ -274,17 +274,6 @@ def process_media(folder, item, a, parts, rows, video, cover):
                     notes.append("Some preview sheets were unavailable.")
             except Exception:
                 notes.append("No usable storyboard. Check preview availability and Pillow.")
-        if not media and cover:
-            try:
-                preview = api.media_file({"media_url": cover, "media_type": "IMAGE"}, Path(temp), 0)
-                target = folder / "visuals"
-                result = visuals.sample(preview, target, [], [], 0)
-                (target / result["files"][0]).rename(target / "cover.jpg")
-                samples.append(dict(type="cover", files=["cover.jpg"]))
-                files.append("cover.jpg")
-                notes.append("Instagram cover only. No footage or slide sequence verified.")
-            except Exception:
-                notes.append("Public cover unavailable.")
         if not media and a.whisper:
             notes.append("Local transcription requires a video file.")
         for i, f in media:
@@ -353,9 +342,9 @@ def process_media(folder, item, a, parts, rows, video, cover):
     )
 
 
-def build(folder, link, a, signature):
+def build(folder, link, a, signature, source):
     platform, code, url = link
-    notes, parts = [], []
+    data, parts, notes = source
     item = dict.fromkeys(FIELDS)
     item.update(
         platform=platform,
@@ -365,43 +354,14 @@ def build(folder, link, a, signature):
         transcript_source=None,
         notes=notes,
         inputs=signature,
-        no_api=a.no_api,
     )
-    video, cover = None, None
-    if a.offline:
-        notes.append("Offline capture. No platform metadata requested.")
-    else:
+    item.update(data)
+    video = None
+    if platform == "youtube" and a.smart and not a.media:
         try:
-            if platform == "youtube":
-                item.update(api.youtube(url, code, notes, a.no_api))
-            else:
-                data, parts, cover = api.instagram_source(
-                    url, code, a.handle, notes, a.smart, a.no_api
-                )
-                item.update(data)
-        except ValueError as exc:
-            notes.append(str(exc))
+            video = previews.inspect_video(url, code)
         except Exception:
-            notes.append("Metadata provider failed. Check configuration.")
-        if platform == "youtube" and a.smart and not a.media:
-            try:
-                video = previews.inspect_video(url, code)
-                for key, source in (
-                    ("channel", "channel"),
-                    ("description", "description"),
-                    ("title", "title"),
-                    ("likes", "like_count"),
-                    ("views", "view_count"),
-                    ("comments", "comment_count"),
-                    ("subscribers", "channel_follower_count"),
-                    ("language", "language"),
-                ):
-                    if item.get(key) is None:
-                        item[key] = video.get(source)
-                item.setdefault("provider", "YouTube public metadata")
-                item["public_metadata"] = True
-            except Exception:
-                notes.append("Public video lookup failed. Check yt-dlp and availability.")
+            notes.append("Caption and storyboard lookup failed. Check yt-dlp and availability.")
     desc = item["description"] or ""
     write(folder / "description.md", desc or "Description unavailable.")
     urls = dict.fromkeys(re.findall(r"https?://[^\s<>]+", desc))
@@ -417,7 +377,7 @@ def build(folder, link, a, signature):
             raise
         notes.append(str(exc) if type(exc) is ValueError else "Caption request failed.")
         rows = []
-    process_media(folder, item, a, parts, rows, video, cover)
+    process_media(folder, item, a, parts, rows, video)
     report(folder, item)
 
 
@@ -507,8 +467,20 @@ def recover_track(stage, folder, item, a):
 
 def capture(root, link, a):
     platform, code, url = link
+    if not (a.verify or a.finish):
+        notes = []
+        if platform == "youtube":
+            data, parts = api.youtube(code, notes), []
+        else:
+            data, parts = api.instagram(url, code, a.handle, notes, a.smart)
     group = root / ("YouTube" if platform == "youtube" else "Instagram")
-    group.mkdir(exist_ok=True)
+    if not (a.verify or a.finish):
+        if not root.exists():
+            root.mkdir(parents=True)
+            write(root / ".gitignore", "*")
+        if not (root / ".capture-link").exists():
+            write(root / ".capture-link", "capture-link library v1")
+        group.mkdir(exist_ok=True)
     if group.resolve() != group:
         raise ValueError("Use a real platform folder.")
     name = platform + "-" + code + "-" + hashlib.sha256(url.encode()).hexdigest()[:8]
@@ -523,35 +495,22 @@ def capture(root, link, a):
     if a.verify or a.finish:
         item = check(folder, url)
         if a.finish:
+            if item.get("provider") not in ("YouTube Data API", "Instagram Graph API"):
+                raise ValueError("Run API capture before adding visual observations.")
             finish(folder, item, a.finish)
         return ("review saved" if a.finish else "verified"), folder
     signature = input_signature(a)
     recover = False
     if folder.exists() and not a.refresh:
         item = check(folder, url)
-        if a.no_api and (item.get("provider") or "").endswith("API"):
-            raise ValueError(
-                "Existing authenticated capture. Use a separate --destination for no-API tests."
-            )
         if now() - datetime.fromisoformat(item["captured_at"]) >= timedelta(days=30):
             raise ValueError("Expired record. Remove it or refresh with authorized inputs.")
-        limited = item["status"] in ("metadata only", "link only")
-        # Upgrade old bookmarks, or a previous unauthenticated run after setup.
-        upgrade = False
-        if a.smart and not (a.offline or a.media or a.transcript):
-            upgrade = limited and signature != item.get("inputs")
-            if (
-                not a.no_api
-                and not (item.get("provider") or "").endswith("API")
-                and (
-                    limited
-                    or item.get("no_api")
-                    or item.get("provider") == "Instagram public preview"
-                )
-                and not (folder / "observations.json").exists()
-                and api.credential(platform)
-            ):
-                upgrade = True
+        upgrade = item.get("provider") != data["provider"] or (
+            a.smart
+            and item["status"] == "metadata only"
+            and signature != item.get("inputs")
+            and not (a.media or a.transcript)
+        )
         if (
             not upgrade
             and signature != item.get("inputs")
@@ -565,7 +524,7 @@ def capture(root, link, a):
             and platform == "youtube"
             and a.smart
             and not item["transcript_source"]
-            and not (a.offline or a.media or a.transcript or a.captions)
+            and not (a.media or a.transcript or a.captions)
         )
         if not upgrade and a.smart and folder.name == name:
             target = named_path(group, item, name)
@@ -587,7 +546,7 @@ def capture(root, link, a):
                     else "reused (caption retry unavailable)"
                 ), folder
         else:
-            build(stage, link, a, signature)
+            build(stage, link, a, signature, (data, parts, notes))
         new = check(stage, url)
         target = named_path(group, new, name)
         if target.is_symlink() or (target != folder and target.exists()):
@@ -601,11 +560,6 @@ def capture(root, link, a):
                 or (
                     (old.get("provider") or "").endswith("API")
                     and old.get("provider") != new.get("provider")
-                )
-                or (
-                    new.get("visual_types") == ["cover"]
-                    and old.get("visual_files")
-                    and old.get("visual_types") != ["cover"]
                 )
                 or (old.get("transcript_source") and not new["transcript_source"])
                 or (old.get("visual_files") and not new["visual_files"])
@@ -647,15 +601,9 @@ def main(args=None):
     p.add_argument(
         "--smart",
         action="store_true",
-        help="Look up public previews and process authorized media",
+        help="Add caption and visual evidence after API confirmation",
     )
-    p.add_argument(
-        "--no-api",
-        action="store_true",
-        help="Skip platform credentials and authenticated requests",
-    )
-    p.add_argument("--offline", action="store_true")
-    p.add_argument("--instagram", choices=("auto", "preview", "skip"), default="auto")
+    p.add_argument("--instagram", choices=("auto", "skip"), default="auto")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--refresh", action="store_true")
     mode.add_argument("--verify", action="store_true")
@@ -671,13 +619,11 @@ def main(args=None):
     a = p.parse_args(args)
     a.caption_limit = False
     if a.check_instagram:
-        if a.no_api or a.offline or a.instagram != "auto":
+        if a.instagram != "auto":
             p.error("Instagram check requires an enabled connection.")
         return api.check_instagram()
     if a.instagram != "auto" and a.instagram_media:
         p.error("Instagram media needs an enabled connection.")
-    if a.no_api and (a.setup or a.disconnect):
-        p.error("No-API mode excludes account configuration.")
     if a.setup or a.disconnect:
         api.configure(a.setup or a.disconnect, bool(a.disconnect))
         print("System keyring updated.")
@@ -690,9 +636,6 @@ def main(args=None):
                 "available" if importlib.util.find_spec(module) else "optional, missing",
             )
         print("yt-dlp", "available" if shutil.which("yt-dlp") else "optional, missing")
-        if a.no_api:
-            print("Platform credentials skipped.")
-            return 0
         for key in api.NAMES:
             if key in ("instagram", "account") and a.instagram != "auto":
                 continue
@@ -709,19 +652,11 @@ def main(args=None):
         p.error("Give links, --list FILE or --status.")
     if len(a.links) != 1 and (a.media or a.transcript or a.focus or a.finish or a.handle):
         p.error("Attach media, notes, focus times or a handle to one source at a time.")
-    if a.no_api and (a.captions or a.instagram_media):
-        p.error("No-API mode excludes authenticated requests.")
-    if a.offline and (a.captions or a.instagram_media):
-        p.error("Offline mode excludes API requests.")
     if a.focus and not a.media:
         p.error("Focus times require local media.")
     root = a.destination.resolve()
     if a.verify and not root.is_dir():
         raise ValueError("Library directory missing.")
-    new_root = not root.exists()
-    root.mkdir(parents=True, exist_ok=True)
-    if new_root:
-        write(root / ".gitignore", "*")
     marker = root / ".capture-link"
     if (
         not a.verify
@@ -732,10 +667,7 @@ def main(args=None):
         )
     ):
         raise ValueError("Existing unrelated index. Choose a different --destination.")
-    if not a.verify:
-        write(root / ".capture-link", "capture-link library v1")
-    failures = partial = skipped = 0
-    base_no_api, base_smart = a.no_api, a.smart
+    failures = partial = skipped = saved = 0
     initial_handle = a.handle
     seen = set()
     for n, raw in enumerate(a.links, 1):
@@ -753,14 +685,11 @@ def main(args=None):
                 if len(parts) == 3:
                     a.handle = parts[0]
             try:
-                if link[0] == "instagram" and a.instagram == "preview":
-                    a.no_api = True
-                    a.smart = True
                 result, folder = capture(root, link, a)
             finally:
                 a.handle = initial_handle
-                a.no_api, a.smart = base_no_api, base_smart
             item = read(folder / "metadata.json")
+            saved += 1
             print(n, result, item["status"], folder, flush=True)
             if item["status"] not in ("reviewed", "review pending"):
                 partial += 1
@@ -773,7 +702,7 @@ def main(args=None):
         print(
             "YouTube caption rate limit reached. Retry missing tracks later with --smart in the same folder."
         )
-    if not a.verify:
+    if not a.verify and saved:
         index(root)
     print(
         f"{len(a.links)} inputs, {len(seen)} unique supported links, {skipped} skipped, {partial} limited, {failures} failed."
