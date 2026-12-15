@@ -8,12 +8,14 @@ Find layout bugs, test a user journey, or review the evidence behind a release d
 
 | What do you want to know? | Start with | What you get |
 | --- | --- | --- |
-| Does the page work across screen sizes? | [`/ask-design`](skills/ask-design/) | One UI audit with screenshots, measurements and missed test cases |
-| What could block this release? | [`/expert-panel-review`](skills/expert-panel-review/) | Prioritized findings across UX, accessibility, performance and engineering |
-| Where do people struggle with a task? | [`/user-panel-review`](skills/user-panel-review/) | A walkthrough that separates observed friction from hypotheses to test |
-| What do our security records support? | [`/security-panel-review`](skills/security-panel-review/) | An offline review of supplied, sanitized evidence and open questions |
+| Does the page work across screen sizes? | [`/ask-design`](skills/design/ask-design/) | One UI audit with screenshots, measurements and missed test cases |
+| What could block this release? | [`/expert-panel-review`](skills/product-review/expert-panel-review/) | Prioritized findings across UX, accessibility, performance and engineering |
+| Where do people struggle with a task? | [`/user-panel-review`](skills/user-research/user-panel-review/) | A walkthrough that separates observed friction from hypotheses to test |
+| What do our security records support? | [`/security-panel-review`](skills/security/security-panel-review/) | An offline review of supplied, sanitized evidence and open questions |
 
 ## Install
+
+[Design](skills/design/) · [Product review](skills/product-review/) · [Security](skills/security/) · [User research](skills/user-research/)
 
 With Node.js installed, run this from your project and choose the skills you want.
 
@@ -21,9 +23,11 @@ With Node.js installed, run this from your project and choose the skills you wan
 npx skills add Basantbhat162/skills
 ```
 
-**For design audits**, select all [nine design skills](skills/#design-audit). **For a panel**, select just that panel. To preview the catalog without installing anything, add `--list`.
+**For design audits**, select all [nine design skills](skills/design/). **For a panel**, select just that panel. To preview the catalog without installing anything, add `--list`.
 
-Prefer a manual install? Copy the complete folders from [`skills/`](skills/) into `.claude/skills/` for Claude Code or `.agents/skills/` for Codex. Keep them side by side. The design checks also need [Playwright and a Chromium browser](docs/design.md#browser-setup).
+For security only, run `npx skills add Basantbhat162/skills --skill security-panel-review`.
+
+Prefer a manual install? Open a [category](skills/) and copy the individual folders containing `SKILL.md` into `.claude/skills/` for Claude Code or `.agents/skills/` for Codex. Keep them side by side. The design checks also need [Playwright and a Chromium browser](docs/design.md#browser-setup).
 
 ## Try it in your current chat
 
@@ -35,7 +39,7 @@ If Claude Code already knows which local demo you’re working on, type one comm
 
 In Codex, use `$ask-design`. If the target is unclear, include the path to your demo. The skill coordinates the other eight design skills and produces one report.
 
-> **Example from the [test page](skills/ui-measure/fixtures/review.html)**
+> **Example from the [test page](skills/design/ui-measure/fixtures/review.html)**
 >
 > A validation message moved a 48 px button down by 18 px during a press. Presses near the top missed on both phone and laptop profiles. The centre and lower presses worked. Testing only the centre would have missed the bug.
 

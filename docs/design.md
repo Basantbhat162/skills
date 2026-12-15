@@ -1,14 +1,14 @@
 # Running a design audit
 
-[All skills](../skills/) · [Browser tool reference](../skills/ui-measure/SKILL.md) · [Panel reviews](panels.md)
+[All skills](../skills/) · [Browser tool reference](../skills/design/ui-measure/SKILL.md) · [Panel reviews](panels.md)
 
 ## Browser setup
 
-Install the [nine design skills](../skills/#design-audit) together. With a local checkout, run these commands from the repository root, one at a time.
+Install the [nine design skills](../skills/design/) together. With a local checkout, run these commands from the repository root, one at a time.
 
 ```sh
-node skills/ui-measure/scripts/setup.mjs
-node skills/ui-measure/scripts/selftest.mjs
+node skills/design/ui-measure/scripts/setup.mjs
+node skills/design/ui-measure/scripts/selftest.mjs
 ```
 
 Setup checks Node.js, Playwright and Chrome, Edge or Chromium. If anything is missing, follow the setup output and run it again. The self-test uses local fixtures and should finish with `PASS`. It checks the original 30 planted cases and 22 additional regression checks.
@@ -34,7 +34,7 @@ The agent plans states and tasks, runs browser checks, inspects screenshots and 
 | Validation inserts an 18 px message | Missed 4 of 4 | Worked 4 of 4 | Worked 4 of 4 |
 | Button position stays stable | Worked 4 of 4 | Worked 4 of 4 | Worked 4 of 4 |
 
-The [regression test](../skills/ui-measure/scripts/regression.mjs) repeats each press twice on each of two Chromium profiles. The [fixture](../skills/ui-measure/fixtures/review.html) is synthetic. This example demonstrates why the report includes press location, the actual outcome and a stable comparison.
+The [regression test](../skills/design/ui-measure/scripts/regression.mjs) repeats each press twice on each of two Chromium profiles. The [fixture](../skills/design/ui-measure/fixtures/review.html) is synthetic. This example demonstrates why the report includes press location, the actual outcome and a stable comparison.
 
 ## Recheck
 

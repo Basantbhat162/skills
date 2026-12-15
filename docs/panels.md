@@ -8,9 +8,9 @@
 
 | Skill | Best for | Example decision |
 |---|---|---|
-| [Expert Panel Review](../skills/expert-panel-review/SKILL.md) | Product quality, UI, accessibility, performance and engineering | Does the observed failure block release? |
-| [User Panel Review](../skills/user-panel-review/SKILL.md) | Walking through tasks and interpreting supplied user research | Where does the task break down, and what needs testing with people? |
-| [Security Panel Review](../skills/security-panel-review/SKILL.md) | Defensive review of authorized, sanitized local records | Which controls have current evidence and what remains unknown? |
+| [Expert Panel Review](../skills/product-review/expert-panel-review/SKILL.md) | Product quality, UI, accessibility, performance and engineering | Does the observed failure block release? |
+| [User Panel Review](../skills/user-research/user-panel-review/SKILL.md) | Walking through tasks and interpreting supplied user research | Where does the task break down, and what needs testing with people? |
+| [Security Panel Review](../skills/security/security-panel-review/SKILL.md) | Defensive review of authorized, sanitized local records | Which controls have current evidence and what remains unknown? |
 
 ## Install
 
@@ -78,8 +78,8 @@ The offline self-test covers packaging and file checks. The report checker verif
 ## Layout
 
 ```text
-skills/<name>/SKILL.md            instructions, with name + description frontmatter
-skills/<name>/agents/openai.yaml  Codex display name, and manual-only invocation
+skills/<category>/<name>/SKILL.md            instructions, with name + description frontmatter
+skills/<category>/<name>/agents/openai.yaml  Codex display name, and manual-only invocation
 ```
 
 ## Credits

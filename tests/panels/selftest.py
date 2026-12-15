@@ -1,4 +1,4 @@
-"""Offline tests. Run from skills-repo with python -B tests/panels/selftest.py."""
+"""Offline tests. Run from the repository root with python -B tests/panels/selftest.py."""
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -6,7 +6,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from panel_tools import PANELS, ROOT, check_report, export_codex
+from panel_tools import CATEGORIES, PANELS, ROOT, check_report, export_codex
 
 
 class PanelTests(unittest.TestCase):
@@ -38,7 +38,7 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(len(list(out.iterdir())), 3)
         for panel in PANELS:
             name = f"{panel}-panel-review"
-            src, dest = ROOT / "skills" / name, out / name
+            src, dest = ROOT / "skills" / CATEGORIES[panel] / name, out / name
             original = (src / "SKILL.md").read_text(encoding="utf-8")
             header, body = (dest / "SKILL.md").read_text(encoding="utf-8").split("\n---\n", 1)
             self.assertEqual(body, original.split("\n---\n", 1)[1])

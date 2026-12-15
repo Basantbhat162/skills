@@ -7,17 +7,18 @@ import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
 PANELS = {"expert": "P", "security": "S", "user": "U"}
+CATEGORIES = {"expert": "product-review", "security": "security", "user": "user-research"}
 
 
 def export_codex(destination: Path) -> None:
     """Keep one source per skill, removing only the two Claude-specific header lines."""
     destination = destination.resolve()
     if destination.is_relative_to(ROOT) or destination.exists():
-        raise ValueError("Choose a new directory outside skills-repo.")
+        raise ValueError("Choose a new directory outside the repository.")
     packages = {}
     for panel in PANELS:
         name = f"{panel}-panel-review"
-        source = ROOT / "skills" / name
+        source = ROOT / "skills" / CATEGORIES[panel] / name
         original = (source / "SKILL.md").read_text(encoding="utf-8")
         header, separator, body = original.partition("\n---\n")
         lines = header.splitlines()
