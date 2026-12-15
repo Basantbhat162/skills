@@ -1,8 +1,12 @@
 # Capture options
 
-Use the installed `scripts/capture.py` from the calling directory. Pass the output folder itself to `--destination` on every invocation if overriding `Sources/`. Generated paths use platform IDs plus a short hash to avoid title and case collisions.
+Use the installed `scripts/capture.py` from the calling directory. Pass the output folder itself to `--destination` on every invocation if overriding `Sources/`. Folders use a cleaned title followed by the exact platform ID. The JSON index contains relative file paths. Use the ID to find a source even if the title changes. A missing title and creator use the older ID-based format.
 
 ## Browser-free modes
+
+- Keep the default `--instagram auto` to use existing settings. `--instagram skip` ignores Instagram links. `--instagram preview` uses only public preview tags and available cover images for Instagram, leaving YouTube settings alone. Use a separate destination to compare modes.
+- Omit `--language` to detect the source language. The public caption reader checks the recorded language and original tracks before falling back to another available source track. It skips machine translations. Explicit language codes like `hi`, `pt-BR` and `ja` restrict caption selection and guide local speech recognition. A cached multilingual Whisper model can detect speech per clip. Newer engines can switch languages during a clip. Supplied text is preserved.
+- On a smart rerun, verified ID-only folders with titles are renamed. Existing external links to renamed folders will change. Use the rebuilt library index. Missing YouTube captions can be recovered without regenerating visuals or replacing notes. A transient caption error gets one retry per candidate, up to four candidates. A rate limit pauses public caption downloads for the batch. Leave the library in place and retry later.
 
 - Use `--smart` for normal agent capture. It uses public link previews where allowed, configured connections and temporary API media. For keyless operation add `--no-api` to skip credential access. This still makes public network requests. Use `--offline` for no platform requests.
 - For metadata only, omit `--smart`. For official APIs without public post lookups, supply a known Instagram handle if needed and use `--instagram-media` for permitted media. Without smart mode YouTube may fall back to public oEmbed metadata.

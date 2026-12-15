@@ -8,7 +8,8 @@ import re
 import shutil
 import subprocess
 import tempfile
-from urllib.parse import urlsplit
+import time
+from urllib.parse import parse_qs, urlsplit
 
 import providers
 import visuals
@@ -61,28 +62,56 @@ def allowed(url, host):
     )
 
 
-def track(data, language):
-    lang = (language or data.get("language") or "").lower().split("-")[0]
-    for key, label in (
-        ("subtitles", "creator captions"),
-        ("automatic_captions", "auto captions"),
-    ):
-        tracks = data.get(key) or {}
-        choices = sorted(tracks, key=lambda k: (not k.endswith("-orig"), k))
-        for name in choices:
-            if name == "live_chat" or (lang and name.lower().split("-")[0] != lang):
+class CaptionLimit(ValueError):
+    """Stop caption requests for this batch."""
+
+
+def track(data, language=None, hint=None):
+    """Only an explicit language is a constraint. A metadata hint can be wrong."""
+    preferred = language or data.get("language") or hint or ""
+
+    def normalize(tag):
+        return tag.removesuffix("-orig").replace("_", "-").lower()
+
+    preferred = normalize(preferred)
+    choices = []
+    for automatic, key in enumerate(("subtitles", "automatic_captions")):
+        for name, entries in (data.get(key) or {}).items():
+            tag = normalize(name)
+            if name == "live_chat" or not tag:
                 continue
-            if not lang and key == "automatic_captions" and not name.endswith("-orig"):
+            matches = tag.split("-")[0] == preferred.split("-")[0]
+            if language and not matches:
                 continue
-            for entry in tracks[name]:
+            for entry in entries:
                 url = entry.get("url", "")
-                if entry.get("ext") == "vtt" and allowed(url, "youtube.com"):
-                    try:
-                        raw = providers.fetch(url, kind="vtt")
-                        if visuals.parse(raw.decode("utf-8-sig")):
-                            return raw, "YouTube " + label, name.removesuffix("-orig")
-                    except ValueError:
-                        break
+                if entry.get("ext") != "vtt" or not allowed(url, "youtube.com"):
+                    continue
+                if "tlang" in parse_qs(urlsplit(url).query):
+                    continue
+                # Prefer source tracks over translated/dubbed variants if the label conflicts.
+                original = name.endswith("-orig")
+                tier = 0 if matches else 1 if original else 2 if not automatic else 3
+                choices.append(((tier, automatic, tag != preferred, not original), name, url))
+                break
+    seen = set()
+    for rank, name, url in sorted(choices, key=lambda row: row[0]):
+        if url in seen or len(seen) >= 4:
+            continue
+        seen.add(url)
+        for attempt in range(2):
+            try:
+                raw = providers.fetch(url, kind="vtt")
+                if visuals.parse(raw.decode("utf-8-sig")):
+                    label = "auto captions" if rank[1] else "creator captions"
+                    return raw, "YouTube " + label, name.removesuffix("-orig")
+            except ValueError as exc:
+                if "HTTP 429" in str(exc):
+                    raise CaptionLimit("Caption rate limit reached. Retry later.") from None
+                if "HTTP 4" in str(exc):
+                    break
+            if not attempt:
+                time.sleep(0.6)
     raise ValueError("No usable caption track.")
 
 
@@ -115,6 +144,9 @@ def storyboard(data, folder, rows):
             re.I,
         )
     ]
+    if not cues:
+        # Use pauses and speech onsets regardless of script or vocabulary.
+        cues = [t for i, (t, _) in enumerate(rows) if not i or t - rows[i - 1][0] > 4]
     cues.extend(c["start_time"] for c in data.get("chapters") or [])
     targets = sorted({int(t / duration * count) for t in cues if 0 <= t < duration})
     targets = targets[:: max(1, math.ceil(len(targets) / 8))]

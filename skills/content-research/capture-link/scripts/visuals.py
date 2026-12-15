@@ -1,6 +1,7 @@
 """Selective local visual sampling. Contact sheets are for review, never proof of a full viewing."""
 
 import html
+import inspect
 import math
 import re
 from functools import lru_cache
@@ -62,17 +63,24 @@ def engine_for(model):
     raise ValueError("No cached speech model.")
 
 
-def whisper(source, model):
+def whisper(source, model, language=None):
     import av
     import numpy as np
 
     # Decode directly, including on recent PyAV releases. Bound memory on long recordings.
+    requested = language
     records, language = [], None
     engine = engine_for(model)
 
+    options = {"vad_filter": True, "task": "transcribe"}
+    if requested:
+        options["language"] = requested.lower().split("-")[0]
+    elif "multilingual" in inspect.signature(engine.transcribe).parameters:
+        options["multilingual"] = True
+
     def transcribe(chunk, offset):
         nonlocal language
-        segments, info = engine.transcribe(np.concatenate(chunk), vad_filter=True)
+        segments, info = engine.transcribe(np.concatenate(chunk), **options)
         for segment in segments:
             if segment.text.strip():
                 language = language or info.language
@@ -151,6 +159,8 @@ def sample(source, folder, rows, focus, index, chapters=""):
             re.I,
         )
         hints = [t for t, line in rows if cue.search(line)]
+        if not hints:
+            hints = [t for i, (t, _) in enumerate(rows) if not i or t - rows[i - 1][0] > 4]
         hints += [seconds(t) for t in re.findall(r"(?m)^\s*(\d+:\d+(?::\d+)?)\b", chapters)]
         hints = sorted(set(t for t in hints if t < duration))
         hints = hints[:: max(1, math.ceil(len(hints) / 32))]

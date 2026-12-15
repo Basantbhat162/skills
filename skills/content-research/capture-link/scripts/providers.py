@@ -201,7 +201,7 @@ def youtube(url, vid, notes, no_api=False):
     )
 
 
-def authorized_captions(vid, language):
+def authorized_captions(vid, language, hint=None):
     token = credential("captions")
     if not token:
         raise ValueError("Authorized caption access is not configured.")
@@ -216,7 +216,14 @@ def authorized_captions(vid, language):
     ]
     if not tracks:
         raise ValueError("No matching authorized caption track.")
-    t = min(tracks, key=lambda x: x["snippet"].get("trackKind") == "ASR")
+    preferred = (language or hint or "").lower().split("-")[0]
+    t = min(
+        tracks,
+        key=lambda x: (
+            x["snippet"]["language"].lower().split("-")[0] != preferred,
+            x["snippet"].get("trackKind") == "ASR",
+        ),
+    )
     if not re.fullmatch(r"[\w-]+", t["id"]):
         raise ValueError("Invalid caption identifier.")
     return fetch(root + "/" + t["id"], {"tfmt": "vtt"}, headers, "vtt"), t["snippet"]["language"]
@@ -283,13 +290,75 @@ def instagram_source(url, code, handle, notes, smart, no_api):
     return {}, [], None
 
 
+GRAPH = "https://graph.facebook.com/v25.0/"
+
+
+def connected_account(token):
+    """Discover a single linked professional account, never guess between pages."""
+    account = credential("account")
+    if account:
+        if not (account.isascii() and account.isdigit()):
+            raise ValueError("Use a numeric Instagram professional ID with --setup account.")
+        return account
+    response = fetch(
+        GRAPH + "me/accounts",
+        {"fields": "instagram_business_account", "limit": 100},
+        {"Authorization": "Bearer " + token},
+    )
+    ids = {
+        str((page.get("instagram_business_account") or {}).get("id", ""))
+        for page in response.get("data", [])
+    }
+    ids = {n for n in ids if n.isascii() and n.isdigit()}
+    if len(ids) > 1 or response.get("paging", {}).get("next"):
+        raise ValueError(
+            "Multiple Pages. Choose the Instagram account privately with --setup account."
+        )
+    if not ids:
+        raise ValueError(
+            "No linked Instagram account found. Check the Facebook Page link and pages_show_list."
+        )
+    return ids.pop()
+
+
+def check_instagram():
+    token = credential("instagram")
+    if not token:
+        print("Instagram is optional. Public previews available without a connection.")
+        return 3
+    headers = {"Authorization": "Bearer " + token}
+    permissions = fetch(GRAPH + "me/permissions", headers=headers)
+    granted = {p["permission"] for p in permissions.get("data", []) if p.get("status") == "granted"}
+    missing = {"instagram_basic", "pages_read_engagement"} - granted
+    if not credential("account") and "pages_show_list" not in granted:
+        missing.add("pages_show_list")
+    if missing:
+        print(
+            "Missing from the saved token: "
+            + ", ".join(sorted(missing))
+            + ". Generate a new user token with these permissions."
+        )
+        return 3
+    account = connected_account(token)
+    profile = fetch(GRAPH + account, {"fields": "username"}, headers)
+    if not profile.get("username"):
+        raise ValueError("Could not confirm the linked account.")
+    print("Connected Instagram profile verified.")
+    if "instagram_manage_insights" not in granted:
+        print("Other creators need instagram_manage_insights on the saved token.")
+        return 3
+    print("Discovery permissions present. Test a supplied post for actual coverage.")
+    return 0
+
+
 def instagram(code, handle, notes, smart=False):
-    token, account = credential("instagram"), credential("account")
-    if not token or not account.isdigit():
-        raise ValueError("Instagram connection missing. Supply authorized files or use setup.")
+    token = credential("instagram")
+    if not token:
+        raise ValueError("Instagram is optional. No connection configured.")
+    account = connected_account(token)
     if handle and not re.fullmatch(r"[A-Za-z0-9_.]{1,30}", handle):
         raise ValueError("Provide a valid Instagram account name.")
-    root = "https://graph.facebook.com/v25.0/" + account
+    root = GRAPH + account
     headers = {"Authorization": "Bearer " + token}
     fields = "id,permalink,username,caption,timestamp,like_count,comments_count,media_type,media_url,children{media_type,media_url}"
     if smart and handle:

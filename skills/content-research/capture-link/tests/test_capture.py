@@ -166,6 +166,131 @@ class Library(unittest.TestCase):
         self.fetch.assert_called_once()
         self.assertTrue(sample["approximate_times"])
 
+    def test_language_fallback_and_explicit_choice(self):
+        for language in ("hi", "ar", "ko", "zh-Hant", "pt-BR", "es", "ta", "ja", "uk"):
+            video = {
+                "language": language,
+                "automatic_captions": {
+                    "en": [{"url": "https://www.youtube.com/c?tlang=en", "ext": "vtt"}],
+                    language + "-orig": [{"url": "https://www.youtube.com/orig", "ext": "vtt"}],
+                },
+            }
+            self.fetch.side_effect = [b"WEBVTT\n\n00:00.000 --> 00:02.000\nWords\n"]
+            self.assertEqual(previews.track(video, None, "en")[2], language)
+            with self.assertRaises(ValueError):
+                previews.track(video, "en")
+
+    def test_smart_recovery_keeps_notes(self):
+        import re
+        from urllib.parse import unquote
+
+        self.fetch.side_effect = [{"title": "फ़िल्म / 电影: قصة #100% (A)?", "author_name": "Demo"}]
+        self.run_capture(YT)
+        folder = self.folder()
+        self.assertTrue(folder.name.startswith("फ़िल्म 电影 قصة"))
+        self.assertTrue(folder.name.endswith("AbcDEF_12-3"))
+        self.assertNotRegex(folder.name, r'[\\/:?*<>|"]')
+        link = re.search(r"\]\((.+?)\)", (self.library / "Library.md").read_text("utf8"))[1]
+        self.assertTrue((self.library / unquote(link)).is_file())
+        data = capture.read(folder / "metadata.json")
+        data["visual_files"] = ["test.jpg"]
+        (folder / "visuals").mkdir()
+        (folder / "visuals/test.jpg").write_bytes(b"unchanged")
+        (folder / "observations.json").write_text("[]")
+        capture.report(folder, data)
+        import hashlib
+
+        legacy = (
+            "youtube-" + data["id"] + "-" + hashlib.sha256(data["url"].encode()).hexdigest()[:8]
+        )
+        folder.rename(folder.with_name(legacy))
+        video = {
+            "language": "hi",
+            "automatic_captions": {
+                "hi-orig": [{"url": "https://www.youtube.com/orig", "ext": "vtt"}]
+            },
+        }
+        self.fetch.side_effect = [
+            ValueError("Temporary error"),
+            "WEBVTT\n\n00:00.000 --> 00:02.000\nनमस्ते\n".encode(),
+        ]
+        with (
+            patch.object(previews, "inspect_video", return_value=video) as lookup,
+            patch.object(previews.time, "sleep"),
+        ):
+            self.assertIn("recovered transcript", self.run_capture(YT, "--smart"))
+            self.assertIn("reused", self.run_capture(YT, "--smart"))
+            lookup.assert_called_once()
+        self.assertEqual(self.folder(), folder)
+        self.assertEqual((folder / "visuals/test.jpg").read_bytes(), b"unchanged")
+        self.assertEqual((folder / "observations.json").read_text(), "[]")
+        self.assertIn("नमस्ते", (folder / "transcript.md").read_text("utf8"))
+        self.run_capture(YT, "--verify", exit=0)
+
+    def test_rate_limit_pauses_captions(self):
+        self.fetch.side_effect = [{"title": "First"}, ValueError("HTTP 429"), {"title": "Second"}]
+        video = {
+            "language": "hi",
+            "automatic_captions": {
+                "hi-orig": [{"url": "https://www.youtube.com/orig", "ext": "vtt"}]
+            },
+        }
+        with patch.object(previews, "inspect_video", return_value=video):
+            out = self.run_capture(YT, "https://youtu.be/123456789ab", "--smart", "--no-api")
+        self.assertEqual(self.fetch.call_count, 3)
+        self.assertIn("rate limit", out)
+        self.assertEqual(len(capture.read(self.library / "library.json")), 2)
+
+    def test_skip_instagram(self):
+        self.fetch.side_effect = [{"title": "Same"}, {"title": "Same"}]
+        output = self.run_capture(IG, YT, "https://youtu.be/123456789ab", "--instagram", "skip")
+        self.assertIn("1 skipped", output)
+        self.assertFalse((self.library / "Instagram").exists())
+        self.assertEqual(len(list((self.library / "YouTube").iterdir())), 2)
+        self.assertTrue(all(call.args[0] == "youtube" for call in self.credential.call_args_list))
+
+    def test_instagram_preview_with_youtube(self):
+        self.fetch.side_effect = [
+            '<meta property="og:url" content="https://www.instagram.com/creator/p/Post_A/">',
+            {"title": "Demo"},
+        ]
+        self.run_capture(IG, YT, "--instagram", "preview")
+        self.assertEqual(self.folder().name, "@creator — Post_A")
+        self.assertTrue(all(call.args[0] == "youtube" for call in self.credential.call_args_list))
+
+    def test_account_detection(self):
+        self.fetch.side_effect = [
+            {"data": [{"instagram_business_account": {"id": "123"}}]},
+            {
+                "data": [
+                    {"instagram_business_account": {"id": "123"}},
+                    {"instagram_business_account": {"id": "124"}},
+                ]
+            },
+        ]
+        self.assertEqual(providers.connected_account("sample"), "123")
+        with self.assertRaisesRegex(ValueError, "Multiple Pages"):
+            providers.connected_account("sample")
+
+    def test_connection_guidance(self):
+        self.credential.side_effect = lambda key: {
+            "instagram": "private-sample",
+            "account": "123",
+        }.get(key, "")
+        self.fetch.side_effect = [
+            {
+                "data": [
+                    {"permission": p, "status": "granted"}
+                    for p in ("instagram_basic", "pages_read_engagement")
+                ]
+            },
+            {"username": "sample"},
+        ]
+        out = self.run_capture("--check-instagram")
+        self.assertIn("instagram_manage_insights", out)
+        self.assertNotIn("private-sample", out)
+        self.assertFalse(self.library.exists())
+
     def test_33_links_resume_10(self):
         urls = [f"https://youtu.be/{n:011}" for n in range(33)]
         self.run_capture(*urls[:10], "--offline")

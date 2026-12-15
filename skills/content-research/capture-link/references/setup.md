@@ -53,10 +53,20 @@ Use a local operating-system credential store. If unavailable, use a trusted env
 
 ### Instagram
 
-1. Without setup, pair a post link with authorized local images or a video. Public links alone may yield just a bookmark.
-2. For the supported Facebook Login flow, use a professional Instagram account linked to a Facebook Page. Follow [Meta's onboarding](https://www.postman.com/meta/instagram/documentation/6yqw8pt/instagram-api) to configure your app, permissions and access. App review may be required for other accounts.
-3. Configure the Instagram professional account ID with `--setup account` and the authorized user access token with `--setup instagram`. Test a post belonging to the connected account. For [Business Discovery](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-facebook-login/business-discovery/) check that the token has the required permissions, including `instagram_manage_insights`. Smart mode looks up the target professional username from a public preview. Use `--handle` only when needed.
-4. The script checks up to 16 pages of 25 media records. This is a local search bound. [Meta rate limits](https://developers.facebook.com/docs/graph-api/overview/rate-limiting/) vary by application and access type. Check the app dashboard if limited. Restricted media, ordinary personal accounts and unavailable fields can remain inaccessible.
+**You can skip this.** “YouTube only” skips Instagram. “Skip Instagram setup” keeps public Instagram previews where available. Neither requires a Meta account. Never open a browser on the user's behalf.
+
+For an explicit connection request, give **one action per message**. Stop when the user chooses to skip. Reuse any working settings. Never request a token, screenshot of a token, cookie or password in chat.
+
+1. The agent runs `python -B "<capture.py>" --check-instagram`. If the profile works, skip setup and try one supplied post. If only discovery access is missing, explain that the user's own posts may already work. If the token expired or lacks permissions, go to step 4.
+2. Ask “Do you have an Instagram Creator or Business account linked to a Facebook Page?” If no, offer previews first. If they want to connect, guide them through [Meta’s account requirements](https://www.postman.com/meta/instagram/documentation/6yqw8pt/instagram-api). This skill uses Instagram API with Facebook Login.
+3. Ask them to select their Meta app in [My Apps](https://developers.facebook.com/apps/). If they have none, guide them through creating one with Instagram API and Facebook Login. Use an account with access to the Page. Meta may require app review for other users.
+4. Give the [Graph API Explorer link](https://developers.facebook.com/tools/explorer/) to open themselves. Have them select that app and a **User Token**. For automatic account discovery and reading the connected profile, select `pages_show_list`, `pages_read_engagement` and `instagram_basic`. To look up other professional creators with [Business Discovery](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-facebook-login/business-discovery/), include `instagram_manage_insights`.
+5. Ask them to click **Generate Access Token** and allow the intended Page. Changing permissions in the app dashboard alone does not update a saved token.
+6. Give one copyable terminal command with the actual script path, `python -B "<capture.py>" --setup instagram`. Check keyring availability first. They paste the token into the hidden prompt on their own computer. If a terminal cannot hide input, stop and use a supported local terminal. Never send the value to the agent.
+7. The agent runs `--check-instagram` again. One linked account is discovered automatically. If several accounts are available, have the user run `GET me/accounts?fields=name,instagram_business_account` in Explorer privately. Use the nested Instagram ID for the intended Page with `--setup account`. Never use the Page ID. If no profile appears, verify Page access and the account link before trying another token.
+8. Test one supplied post in a fresh destination. Distinguish a successful connection from access to a specific Reel. An absent post or unavailable video on a working connection is a content gap. Do not repeat setup for it.
+
+The local search stops after 16 pages of 25 posts. [Meta rate limits](https://developers.facebook.com/docs/graph-api/overview/rate-limiting/) vary. No automatic token renewal. If an environment setting overrides a saved value, change it privately.
 
 ## Data lifecycle
 

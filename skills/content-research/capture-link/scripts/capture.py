@@ -9,8 +9,10 @@ import re
 import shutil
 import sys
 import tempfile
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -98,6 +100,7 @@ def check(folder, url):
     required.update("visuals/" + f for f in item["visual_files"])
     if (
         item["url"] != url
+        or (item["platform"], item["id"]) != api.parse_link(url)[:2]
         or saved["files"] != hashes(folder)
         or not required.issubset(saved["files"])
     ):
@@ -185,7 +188,14 @@ def index(root):
                     "captured_at",
                 )
             }
+            row["language"] = data.get("language")
             row["transcript"] = data.get("transcript_source") or "—"
+            if data.get("transcript_source") and row["language"]:
+                row["transcript"] += " (" + row["language"] + ")"
+            if any(
+                note.startswith("Very short speech detection") for note in data.get("notes", [])
+            ):
+                row["transcript"] += " · verify short speech"
             row["visuals"] = ", ".join(data.get("visual_types", [])) or (
                 "samples" if data.get("visual_files") else "—"
             )
@@ -203,7 +213,7 @@ def index(root):
     for row in entries:
         name = escape(row["title"] or row["id"])
         lines.append(
-            f"| [{name}]({row['path']}) | {escape(row['channel'] or '—')} | {escape(row['transcript'])} | {escape(row['visuals'])} | {escape(row['status'])} |"
+            f"| [{name}]({quote(row['path'])}) | {escape(row['channel'] or '—')} | {escape(row['transcript'])} | {escape(row['visuals'])} | {escape(row['status'])} |"
         )
     write(root / "Library.md", "\n".join(lines))
 
@@ -219,10 +229,16 @@ def captions(folder, item, a, video):
             raise ValueError("Transcript larger than 64 MiB.")
         raw, origin = path.read_bytes(), "supplied"
     elif a.captions and item["platform"] == "youtube":
-        raw, item["language"] = api.authorized_captions(item["id"], a.language or item["language"])
+        raw, item["language"] = api.authorized_captions(item["id"], a.language, item["language"])
         origin = "authorized YouTube captions"
     elif video:
-        raw, origin, item["language"] = previews.track(video, a.language or item["language"])
+        if a.caption_limit:
+            raise ValueError("Caption rate limit reached. Retry later.")
+        try:
+            raw, origin, item["language"] = previews.track(video, a.language, item["language"])
+        except previews.CaptionLimit as exc:
+            a.caption_limit = True
+            raise ValueError(str(exc)) from None
     else:
         return []
     text = raw.decode("utf-8-sig").strip()
@@ -278,14 +294,17 @@ def process_media(folder, item, a, parts, rows, video, cover):
             cues = rows
             if ext in VIDEOS and not item["transcript_source"] and (a.whisper or a.smart):
                 try:
-                    cues, lang = visuals.whisper(f, a.whisper or "auto")
+                    cues, lang = visuals.whisper(f, a.whisper or "auto", a.language)
                     if cues and len("".join(text for _, text in cues).strip()) < 5:
                         notes.append(
                             f"Very short speech detection in media {i}. Verify against audio."
                         )
                     if cues:
                         texts.append(f"# Media {i} · {lang}\n\n" + timed(cues))
-                        item["language"] = item["language"] or lang
+                        item.setdefault("media_languages", {})[str(i)] = lang
+                        item["language"] = ", ".join(
+                            dict.fromkeys(x for x in item["media_languages"].values() if x)
+                        )
                     else:
                         notes.append(f"No speech detected in media {i}.")
                 except Exception:
@@ -424,12 +443,76 @@ def finish(folder, item, observations):
     report(folder, item)
 
 
+def named_path(group, item, legacy):
+    """Keep the exact ID, shorten only the display title and allow non-Latin scripts."""
+    title = item.get("title") or ""
+    if item["platform"] == "instagram":
+        author = item.get("channel")
+        if author and not title.startswith("@" + author):
+            title = f"{title[: max(10, 77 - len(author))].rstrip()} @{author}".strip()
+        title = title.removesuffix(" · " + item["id"])
+    title = unicodedata.normalize("NFC", title or item.get("channel") or "")
+    title = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]', " ", title)
+    title = " ".join(title.split()).strip(" .")
+    if re.match(r"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", title, re.I):
+        title = "_" + title
+    suffix = " — " + item["id"]
+    title = title[:80]
+    while title and (
+        len((title + suffix).encode("utf8")) > 230
+        or (os.name == "nt" and len(str(group / (title + suffix)).encode("utf-16-le")) // 2 > 203)
+    ):
+        title = title[:-1]
+    title = title.rstrip(" .")
+    return group / (title + suffix if title else legacy)
+
+
+def locate(group, code, legacy):
+    matches = [
+        path for path in group.iterdir() if path.name == legacy or path.name.endswith(" — " + code)
+    ]
+    if len(matches) > 1:
+        raise ValueError("Multiple folders for this source. Check before merging.")
+    return matches[0] if matches else group / legacy
+
+
+def recover_track(stage, folder, item, a):
+    """Retry just the missing track, preserving verified samples and observations."""
+    try:
+        video = previews.inspect_video(item["url"], item["id"])
+    except Exception:
+        return False
+    shutil.copytree(folder, stage, dirs_exist_ok=True)
+    try:
+        captions(stage, item, a, video)
+    except (ValueError, KeyError):
+        return False
+    item["notes"] = [
+        n
+        for n in item["notes"]
+        if not n.startswith(
+            (
+                "No usable caption",
+                "No transcript.",
+                "Caption request failed.",
+                "Caption rate limit",
+                "Invalid caption track.",
+            )
+        )
+    ]
+    item["transcript_recovered_at"] = now().isoformat()
+    report(stage, item)
+    return True
+
+
 def capture(root, link, a):
     platform, code, url = link
     group = root / ("YouTube" if platform == "youtube" else "Instagram")
     group.mkdir(exist_ok=True)
+    if group.resolve() != group:
+        raise ValueError("Use a real platform folder.")
     name = platform + "-" + code + "-" + hashlib.sha256(url.encode()).hexdigest()[:8]
-    folder = group / name
+    folder = locate(group, code, name)
     previous = group / ("." + name + ".previous")
     if any(f.resolve() != f for f in (group, folder, previous)):
         raise ValueError("Use a real folder without linked subdirectories.")
@@ -443,6 +526,7 @@ def capture(root, link, a):
             finish(folder, item, a.finish)
         return ("review saved" if a.finish else "verified"), folder
     signature = input_signature(a)
+    recover = False
     if folder.exists() and not a.refresh:
         item = check(folder, url)
         if a.no_api and (item.get("provider") or "").endswith("API"):
@@ -466,7 +550,6 @@ def capture(root, link, a):
                 )
                 and not (folder / "observations.json").exists()
                 and api.credential(platform)
-                and (platform == "youtube" or api.credential("account"))
             ):
                 upgrade = True
         if (
@@ -477,13 +560,38 @@ def capture(root, link, a):
             raise ValueError(
                 "Existing source preserved. Reuse without attachments or --refresh with all inputs."
             )
-        if not upgrade:
+        recover = (
+            not upgrade
+            and platform == "youtube"
+            and a.smart
+            and not item["transcript_source"]
+            and not (a.offline or a.media or a.transcript or a.captions)
+        )
+        if not upgrade and a.smart and folder.name == name:
+            target = named_path(group, item, name)
+            if target != folder and not target.exists() and not target.is_symlink():
+                folder.rename(target)
+                folder = target
+        if not upgrade and not recover:
             return "reused", folder
     with tempfile.TemporaryDirectory(prefix=".capture-", dir=root) as temp:
         stage = Path(temp).resolve() / "source"
         stage.mkdir()
-        build(stage, link, a, signature)
+        if recover:
+            if a.caption_limit:
+                return "reused (caption requests paused)", folder
+            if not recover_track(stage, folder, item, a):
+                return (
+                    "reused (caption rate limit)"
+                    if a.caption_limit
+                    else "reused (caption retry unavailable)"
+                ), folder
+        else:
+            build(stage, link, a, signature)
         new = check(stage, url)
+        target = named_path(group, new, name)
+        if target.is_symlink() or (target != folder and target.exists()):
+            raise ValueError("Title folder already exists. Original preserved.")
         if folder.exists():
             if previous.exists():
                 raise ValueError("Resolve a prior interrupted refresh first.")
@@ -509,14 +617,14 @@ def capture(root, link, a):
             archive.mkdir(parents=True, exist_ok=True)
             folder.rename(previous)
         try:
-            stage.rename(folder)
+            stage.rename(target)
         except Exception:
             if previous.exists():
                 previous.rename(folder)
             raise
         if previous.exists():
             previous.rename(archive / now().strftime("%Y%m%dT%H%M%S%f"))
-    return "saved", folder
+    return ("recovered transcript" if recover else "saved"), target
 
 
 def main(args=None):
@@ -547,14 +655,27 @@ def main(args=None):
         help="Skip platform credentials and authenticated requests",
     )
     p.add_argument("--offline", action="store_true")
+    p.add_argument("--instagram", choices=("auto", "preview", "skip"), default="auto")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--refresh", action="store_true")
     mode.add_argument("--verify", action="store_true")
     mode.add_argument("--finish", help="JSON file containing reviewed observations")
     mode.add_argument("--status", action="store_true")
+    mode.add_argument(
+        "--check-instagram",
+        action="store_true",
+        help="Test saved Instagram access without showing credentials",
+    )
     mode.add_argument("--setup", choices=api.NAMES)
     mode.add_argument("--disconnect", choices=api.NAMES)
     a = p.parse_args(args)
+    a.caption_limit = False
+    if a.check_instagram:
+        if a.no_api or a.offline or a.instagram != "auto":
+            p.error("Instagram check requires an enabled connection.")
+        return api.check_instagram()
+    if a.instagram != "auto" and a.instagram_media:
+        p.error("Instagram media needs an enabled connection.")
     if a.no_api and (a.setup or a.disconnect):
         p.error("No-API mode excludes account configuration.")
     if a.setup or a.disconnect:
@@ -573,6 +694,8 @@ def main(args=None):
             print("Platform credentials skipped.")
             return 0
         for key in api.NAMES:
+            if key in ("instagram", "account") and a.instagram != "auto":
+                continue
             print(
                 key,
                 "configured (untested)" if api.credential(key) else "not configured",
@@ -611,12 +734,16 @@ def main(args=None):
         raise ValueError("Existing unrelated index. Choose a different --destination.")
     if not a.verify:
         write(root / ".capture-link", "capture-link library v1")
-    failures = partial = 0
+    failures = partial = skipped = 0
+    base_no_api, base_smart = a.no_api, a.smart
     initial_handle = a.handle
     seen = set()
     for n, raw in enumerate(a.links, 1):
         try:
             link = api.parse_link(raw)
+            if link[0] == "instagram" and a.instagram == "skip":
+                skipped += 1
+                continue
             if link[2] in seen:
                 print(n, "duplicate in batch")
                 continue
@@ -626,9 +753,13 @@ def main(args=None):
                 if len(parts) == 3:
                     a.handle = parts[0]
             try:
+                if link[0] == "instagram" and a.instagram == "preview":
+                    a.no_api = True
+                    a.smart = True
                 result, folder = capture(root, link, a)
             finally:
                 a.handle = initial_handle
+                a.no_api, a.smart = base_no_api, base_smart
             item = read(folder / "metadata.json")
             print(n, result, item["status"], folder, flush=True)
             if item["status"] not in ("reviewed", "review pending"):
@@ -638,15 +769,21 @@ def main(args=None):
         except Exception as exc:
             print(n, "failed", str(exc) if type(exc) is ValueError else type(exc).__name__)
             failures += 1
+    if a.caption_limit:
+        print(
+            "YouTube caption rate limit reached. Retry missing tracks later with --smart in the same folder."
+        )
     if not a.verify:
         index(root)
     print(
-        f"{len(a.links)} inputs, {len(seen)} unique supported links, {partial} limited, {failures} failed."
+        f"{len(a.links)} inputs, {len(seen)} unique supported links, {skipped} skipped, {partial} limited, {failures} failed."
     )
     return 1 if failures else 3 if partial and not a.verify else 0
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
         sys.exit(main())
     except Exception as exc:

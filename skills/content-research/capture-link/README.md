@@ -34,11 +34,23 @@ Use `$capture-link` in Codex or simply ask the agent to save a batch of sources.
 | Instagram connection | Available caption, account details and metrics. Automatic creator lookup and local processing of permitted media returned by Meta. |
 | Authorized local files paired with a link | Timestamped transcripts, sampled visuals and ordered slides. No platform credentials needed. |
 
+### Instagram is optional
+
+| Say this to your agent | What happens |
+| --- | --- |
+| “YouTube only” | Skips Instagram entirely, even in a mixed list. |
+| “Skip Instagram setup” | Uses public previews for Instagram. Your YouTube connection still works. |
+| “Connect Instagram” | Checks your existing connection and guides you one step at a time. You can stop at any point. |
+
+No setup is required to start. For more coverage, see the [optional Instagram guide](references/setup.md#instagram).
+
 Ask for “without API keys” to skip saved connections. For a clean comparison, run each test in a separate folder. Smart capture uses public link previews only where permitted. YouTube storyboard samples have approximate timestamps. A Reel cover is a still image, never a video review.
 
 Third-party video links do not guarantee access to captions or footage. Supply a VTT, SRT or text file, or use local Whisper with authorized video. For visual observations, the agent must be able to inspect images. Your agent's own processing may be remote.
 
 ## Your output
+
+Folders keep the original script and exact ID. If no title is available, the creator or a stable ID identifies the source. Smart capture prefers original-language captions and uses local multilingual speech recognition on available authorized media. Accuracy varies by language, noise and model.
 
 Open `Sources/Library.md` in the folder where you started. Search by title or channel. Each entry links to its source summary. `library.json` gives agents the same index.
 
@@ -47,7 +59,7 @@ Sources/
   Library.md
   library.json
   YouTube/
-    youtube-<id>-<hash>/
+    Video title — VIDEO_ID/
       README.md
       metadata.json
       description.md
@@ -58,7 +70,7 @@ Sources/
       sampling.json
       verification.json
   Instagram/
-    instagram-<id>-<hash>/
+    Caption or creator — POST_ID/
 ```
 
 The agent inspects both transcript cues and silent visual changes. It cites actual files and reports missing evidence. Request comparison or independent fact-checking when needed. Store the library privately. Check the [retention guidance](references/setup.md#data-lifecycle) when using API data.
