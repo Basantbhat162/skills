@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import capture
+import previews
 import providers
 import visuals
 
@@ -42,6 +43,128 @@ class Library(unittest.TestCase):
 
     def folder(self, n=0):
         return (self.library / capture.read(self.library / "library.json")[n]["path"]).parent
+
+    def test_discover_author_and_upgrade_old_bookmark(self):
+        self.run_capture(IG, "--offline")
+        self.credential.return_value = "123"
+        self.fetch.side_effect = [
+            '<meta content="https://www.instagram.com/author.name/reel/Post_A/" property="og:url">',
+            {"username": "other"},
+            {
+                "business_discovery": {
+                    "username": "author.name",
+                    "media": {
+                        "data": [{"permalink": IG, "media_type": "VIDEO", "caption": "Caption"}]
+                    },
+                }
+            },
+        ]
+        self.run_capture(IG, "--smart")
+        self.assertIn(
+            "business_discovery.username(author.name)", self.fetch.call_args.args[1]["fields"]
+        )
+        self.assertEqual(capture.read(self.folder() / "metadata.json")["channel"], "author.name")
+        self.assertIn("reused", self.run_capture(IG, "--smart"))
+        self.assertIn("separate", self.run_capture(IG, "--smart", "--no-api", exit=1))
+        self.run_capture(IG, "--verify", exit=0)
+
+    def test_wrong_post_ignored(self):
+        self.fetch.side_effect = [
+            '<meta property="og:url" content="https://www.instagram.com/wrong/p/Another/">'
+        ]
+        self.assertIn("link only", self.run_capture(IG, "--smart", "--no-api"))
+        self.credential.assert_not_called()
+        self.assertIsNone(capture.read(self.folder() / "metadata.json")["channel"])
+
+    @unittest.skipUnless(PIL, "needs Pillow")
+    def test_preview_only_then_upgrade(self):
+        from PIL import Image
+
+        page = (
+            '<meta property="og:url" content="https://www.instagram.com/author/p/Post_A/">'
+            '<meta property="og:image" content="https://img.cdninstagram.com/cover.jpg?private=123">'
+        )
+
+        def preview(url, **kwargs):
+            if "dest" in kwargs:
+                Image.new("RGB", (20, 20)).save(kwargs["dest"])
+            else:
+                return page
+
+        self.fetch.side_effect = preview
+        self.run_capture(IG, "--smart", "--no-api")
+        self.credential.assert_not_called()
+        record = capture.read(self.folder() / "metadata.json")
+        self.assertEqual(record["visual_files"], ["cover.jpg"])
+        self.assertNotIn("private=", json.dumps(record))
+        self.credential.return_value = "123"
+        self.fetch.side_effect = [
+            page,
+            {"username": "author"},
+            {
+                "media": {
+                    "data": [
+                        {
+                            "permalink": IG,
+                            "media_type": "IMAGE",
+                            "media_url": "https://img.cdninstagram.com/photo",
+                        }
+                    ]
+                }
+            },
+        ]
+        with patch.object(
+            providers, "media_file", return_value=self.folder() / "visuals" / "cover.jpg"
+        ):
+            self.run_capture(IG, "--smart", exit=0)
+        self.assertEqual(capture.read(self.folder() / "metadata.json")["visual_types"], ["image"])
+
+    def test_no_api_rolling_track(self):
+        self.fetch.side_effect = [
+            {"title": "Test"},
+            b"WEBVTT\n\n00:00.100 --> 00:01.200 position:0%\n \nOne\n\n00:01.200 --> 00:01.210 position:0%\nOne\n\n00:01.210 --> 00:02.000 position:0%\nOne\nTwo\n",
+        ]
+        video = {
+            "language": "en",
+            "automatic_captions": {
+                "en-orig": [{"url": "https://www.youtube.com/timedtext?private=abc", "ext": "vtt"}]
+            },
+        }
+        with patch.object(previews, "inspect_video", return_value=video):
+            self.run_capture(YT, "--smart", "--no-api")
+        self.credential.assert_not_called()
+        self.assertEqual(
+            (self.folder() / "transcript.md").read_text().splitlines()[-2:],
+            ["[00:00:00] One", "[00:00:01] Two"],
+        )
+        self.assertNotIn("private=", json.dumps(capture.read(self.folder() / "metadata.json")))
+
+    @unittest.skipUnless(PIL, "needs Pillow")
+    def test_storyboard_uses_only_preview_hosts(self):
+        from PIL import Image
+
+        data = io.BytesIO()
+        Image.new("RGB", (40, 20), "blue").save(data, "JPEG")
+        self.fetch.side_effect = [data.getvalue()]
+        board = {
+            "width": 20,
+            "height": 20,
+            "rows": 1,
+            "columns": 2,
+            "protocol": "mhtml",
+            "fps": 1,
+            "fragments": [
+                {"url": "https://i.ytimg.com/tile"},
+                {"url": "https://i.ytimg.com.invalid/other"},
+            ],
+        }
+        sample = previews.storyboard(
+            {"formats": [board], "duration": 4}, self.root, [(1, "click here")]
+        )
+        self.assertEqual(len(sample["files"]), 2)
+        self.assertEqual(sample["missed"], 1)
+        self.fetch.assert_called_once()
+        self.assertTrue(sample["approximate_times"])
 
     def test_33_links_resume_10(self):
         urls = [f"https://youtu.be/{n:011}" for n in range(33)]

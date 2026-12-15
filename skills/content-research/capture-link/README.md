@@ -1,6 +1,6 @@
 # Capture Link
 
-Save a batch of YouTube and Instagram links in one local folder. Review the transcript alongside the moments where the screen adds information. No separate AI API is required.
+Save a batch of YouTube and Instagram links in one local folder. Review the transcript alongside the moments where the screen adds information. The skill runs from the terminal without opening browser tabs. No separate AI API is required.
 
 [Install](#install) · [Setup and limits](references/setup.md) · [Capture options](references/options.md) · [Visual review](references/visual-review.md)
 
@@ -28,11 +28,13 @@ Use `$capture-link` in Codex or simply ask the agent to save a batch of sources.
 
 | What you have | What you can collect |
 | --- | --- |
-| YouTube link alone | Title and channel when public embed metadata is available |
+| YouTube link alone | Available title, channel, public captions and storyboard samples with yt-dlp and Pillow |
 | YouTube API key | Available description, links, channel, subscriber total, likes, views, duration and other metadata |
-| Instagram link alone | An indexed bookmark. Supply local files or connect a supported professional account for more. |
-| Instagram connection | Available caption, account details and metrics. Selected permitted media can be processed through the API. |
+| Instagram link alone | Available creator, preview text and cover. A bookmark if the preview is unavailable. |
+| Instagram connection | Available caption, account details and metrics. Automatic creator lookup and local processing of permitted media returned by Meta. |
 | Authorized local files paired with a link | Timestamped transcripts, sampled visuals and ordered slides. No platform credentials needed. |
+
+Ask for “without API keys” to skip saved connections. For a clean comparison, run each test in a separate folder. Smart capture uses public link previews only where permitted. YouTube storyboard samples have approximate timestamps. A Reel cover is a still image, never a video review.
 
 Third-party video links do not guarantee access to captions or footage. Supply a VTT, SRT or text file, or use local Whisper with authorized video. For visual observations, the agent must be able to inspect images. Your agent's own processing may be remote.
 

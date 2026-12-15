@@ -2,6 +2,13 @@
 
 Use the installed `scripts/capture.py` from the calling directory. Pass the output folder itself to `--destination` on every invocation if overriding `Sources/`. Generated paths use platform IDs plus a short hash to avoid title and case collisions.
 
+## Browser-free modes
+
+- Use `--smart` for normal agent capture. It uses public link previews where allowed, configured connections and temporary API media. For keyless operation add `--no-api` to skip credential access. This still makes public network requests. Use `--offline` for no platform requests.
+- For metadata only, omit `--smart`. For official APIs without public post lookups, supply a known Instagram handle if needed and use `--instagram-media` for permitted media. Without smart mode YouTube may fall back to public oEmbed metadata.
+- Smart capture tries a matching creator caption track before automatic captions. It uses yt-dlp for public YouTube metadata, VTT and storyboard references without login or full video downloads. Inaccessible tracks stay unresolved. Whisper requires actual authorized media and a cached model. Smart mode tries small, base and tiny in order. A supplied transcript takes priority.
+- Instagram creator lookup checks the exact shortcode in public preview metadata. The Graph API must return a matching permalink. If unavailable, label public preview text as potentially truncated and cover art as a still image. If a known handle is missing, allow a single grouped follow-up after the batch.
+
 ## Match the available input
 
 | Source | Command options |
@@ -28,5 +35,5 @@ python -B "<skill>/scripts/capture.py" "<url>" --verify
 - VTT, SRT and plain UTF-8 text are accepted up to 64 MiB per transcript. The raw track is preserved. Timed text separates adjacent cues, which may overlap. Speech recognition uses five-minute chunks through the recording. Check boundary words and technical names against the original.
 - Accept MP4, MOV, MKV, WebM, M4V, JPEG, PNG and WebP. Original local media remains in place. Official Instagram media is limited to 256 MiB per item. No login scraping or fallback downloads.
 - Exit 0 means the command ran or verification passed. Exit 3 means limited evidence was saved. Exit 1 means at least one source failed. Exit 2 indicates usage errors. Read the per-item messages.
-- Resume across items by repeating the batch. An interrupted source restarts from its inputs. A prior partial record is reused too. Supply `--refresh` after restoring an input or connection. Hash mismatches require inspection. Preserve manual edits separately before replacing generated files.
+- Resume across items by repeating the batch. An interrupted source restarts from its inputs. Smart mode can upgrade older bookmarks and metadata-only captures or retry public previews after setup. Other partial records may be reused. Supply `--refresh` after restoring an input or connection. Hash mismatches require inspection. Preserve manual edits separately before replacing generated files.
 - Never run multiple writers against one library. Use a fresh destination for another user's work. A working folder can be synced or tracked. Do not publish captures, credentials or the index.

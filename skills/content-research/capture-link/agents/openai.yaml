@@ -1,6 +1,6 @@
 interface:
   display_name: "Capture Link"
   short_description: "Collect YouTube and Instagram research with visual evidence"
-  default_prompt: "Use $capture-link to save these links and review available transcripts and visual evidence."
+  default_prompt: "Use $capture-link in --smart mode without opening a browser to save these links and review available transcripts and visual evidence."
 policy:
   allow_implicit_invocation: true

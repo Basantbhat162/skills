@@ -1,10 +1,11 @@
-"""Official metadata providers. Never persist credentials or signed media URLs."""
+"""Metadata providers. Never persist credentials or signed media URLs."""
 
 import getpass
 import json
 import os
 import re
 import sys
+from html.parser import HTMLParser
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -109,16 +110,36 @@ def fetch(endpoint, params=None, headers=None, kind="json", dest=None):
                 if not size or size != int(response.headers.get("Content-Length", size)):
                     raise ValueError("Incomplete media response.")
                 return
+            if kind == "head":
+                return response.read(512 * 1024).decode("utf-8", "replace")
             limit = (64 if kind == "vtt" else 8) * 1024 * 1024
             data = response.read(limit + 1)
             if len(data) > limit:
                 raise ValueError("Response exceeded size limit.")
+            if kind == "image":
+                if not response.headers.get_content_type().startswith("image/"):
+                    raise ValueError("Preview unavailable.")
+                return data
             if kind == "vtt":
                 if not data.decode("utf-8-sig").lstrip().startswith("WEBVTT"):
                     raise ValueError("Invalid caption track.")
                 return data
             return json.loads(data)
     except HTTPError as exc:
+        if endpoint.startswith("https://graph.facebook.com/"):
+            try:
+                error = json.loads(exc.read(16384))["error"]["code"]
+            except Exception:
+                error = None
+            reasons = {
+                190: "Instagram connection expired or invalid. Renew the token privately.",
+                10: "Meta denied access. Check Business Discovery permissions.",
+                200: "Meta denied access. Check Business Discovery permissions.",
+                4: "Meta rate limit reached. Retry later.",
+                17: "Meta rate limit reached. Retry later.",
+            }
+            if error in reasons:
+                raise ValueError(reasons[error]) from None
         raise ValueError(
             f"Provider returned HTTP {exc.code}. Check availability, access and quota."
         ) from None
@@ -126,14 +147,16 @@ def fetch(endpoint, params=None, headers=None, kind="json", dest=None):
         raise ValueError("Provider unavailable or returned invalid data.") from None
 
 
-def youtube(url, vid, notes):
+def youtube(url, vid, notes, no_api=False):
     root = "https://www.googleapis.com/youtube/v3/"
-    key = credential("youtube")
+    key = "" if no_api else credential("youtube")
     if key:
         headers = {"X-Goog-Api-Key": key}
         try:
             items = fetch(
-                root + "videos", {"id": vid, "part": "snippet,statistics,contentDetails"}, headers
+                root + "videos",
+                {"id": vid, "part": "snippet,statistics,contentDetails"},
+                headers,
             )["items"]
             if not items or items[0]["id"] != vid:
                 raise ValueError("Video not returned by YouTube.")
@@ -167,7 +190,7 @@ def youtube(url, vid, notes):
         except (ValueError, KeyError):
             notes.append("YouTube metadata lookup failed. Check API access, visibility and quota.")
     else:
-        notes.append("No YouTube key. Trying public embed metadata only.")
+        notes.append("Using public YouTube metadata without an API key.")
     item = fetch("https://www.youtube.com/oembed", {"url": url, "format": "json"})
     return dict(
         provider="YouTube oEmbed",
@@ -199,7 +222,68 @@ def authorized_captions(vid, language):
     return fetch(root + "/" + t["id"], {"tfmt": "vtt"}, headers, "vtt"), t["snippet"]["language"]
 
 
-def instagram(code, handle, notes):
+class PostHead(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.tags = {}
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "meta":
+            data = dict(attrs)
+            self.tags.setdefault(data.get("property"), data.get("content") or "")
+
+
+def post_preview(url, code):
+    """Use only public link-preview tags. Require an exact post ID before attributing it."""
+    head = PostHead()
+    head.feed(fetch(url, kind="head").split("</head>", 1)[0])
+    canonical = head.tags.get("og:url", "")
+    if parse_link(canonical)[:2] != ("instagram", code):
+        raise ValueError("Post preview did not match.")
+    parts = urlsplit(canonical).path.strip("/").split("/")
+    handle = parts[0] if len(parts) == 3 else ""
+    summary = head.tags.get("og:description", "")
+    if not handle:
+        match = re.match(r'^[^"\n]{1,100} - ([A-Za-z0-9._]{1,30}) on [A-Za-z]+ [0-9]', summary)
+        handle = match[1] if match else ""
+    if not re.fullmatch(r"[A-Za-z0-9_.]{1,30}", handle):
+        raise ValueError("No public author.")
+    return handle, summary, head.tags.get("og:image")
+
+
+def instagram_source(url, code, handle, notes, smart, no_api):
+    author = summary = cover = None
+    if smart:
+        try:
+            author, summary, cover = post_preview(url, code)
+        except (ValueError, OSError):
+            pass
+    if not no_api:
+        try:
+            data, parts = instagram(code, handle or author, notes, smart)
+        except ValueError as exc:
+            notes.append(str(exc))
+        else:
+            return data, parts, cover
+    if author:
+        notes.append("Public post preview only. Text may be truncated. No verified API metrics.")
+        return (
+            dict(
+                provider="Instagram public preview",
+                channel=author,
+                channel_url=f"https://www.instagram.com/{author}/",
+                title=f"@{author} · {code}",
+                description=summary,
+            ),
+            [],
+            cover,
+        )
+    if smart and not handle:
+        notes.append("Creator unavailable. Retry with a known @username or authorized files.")
+    return {}, [], None
+
+
+def instagram(code, handle, notes, smart=False):
     token, account = credential("instagram"), credential("account")
     if not token or not account.isdigit():
         raise ValueError("Instagram connection missing. Supply authorized files or use setup.")
@@ -208,6 +292,16 @@ def instagram(code, handle, notes):
     root = "https://graph.facebook.com/v25.0/" + account
     headers = {"Authorization": "Bearer " + token}
     fields = "id,permalink,username,caption,timestamp,like_count,comments_count,media_type,media_url,children{media_type,media_url}"
+    if smart and handle:
+        # A self-lookup via Business Discovery can miss posts on the connected account.
+        try:
+            if (
+                fetch(root, {"fields": "username"}, headers).get("username", "").lower()
+                == handle.lower()
+            ):
+                handle = None
+        except ValueError:
+            pass
     cursor = ""
     for _ in range(16):
         page = "media.limit(25)"
@@ -257,7 +351,12 @@ def instagram(code, handle, notes):
 def media_file(item, directory, index):
     url = item.get("media_url") or ""
     u = urlsplit(url)
-    if u.scheme != "https" or not (u.hostname or "").endswith((".cdninstagram.com", ".fbcdn.net")):
+    if (
+        u.username is not None
+        or u.port not in (None, 443)
+        or u.scheme != "https"
+        or not (u.hostname or "").endswith((".cdninstagram.com", ".fbcdn.net"))
+    ):
         raise ValueError("No supported official media URL.")
     suffix = ".mp4" if item.get("media_type") == "VIDEO" else ".jpg"
     target = directory / (f"{index:03}" + suffix)

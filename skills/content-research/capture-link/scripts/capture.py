@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -13,6 +14,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import previews  # noqa: E402
 import providers as api  # noqa: E402
 import visuals  # noqa: E402
 
@@ -57,7 +59,17 @@ def hashes(folder):
 
 def input_signature(a):
     """Compare invocation and attachments without keeping paths or private credentials."""
-    options = [a.offline, a.focus, a.whisper, a.handle, a.captions, a.language, a.instagram_media]
+    options = [
+        a.offline,
+        a.focus,
+        a.whisper,
+        a.handle,
+        a.captions,
+        a.language,
+        a.instagram_media,
+    ]
+    if a.smart or a.no_api:
+        options.extend([a.smart, a.no_api])
     h = hashlib.sha256(json.dumps(options).encode())
     for filename in a.media + ([a.transcript] if a.transcript else []):
         file = Path(filename)
@@ -141,7 +153,7 @@ def report(folder, item):
         if item["transcript_source"]
         else "Transcript unavailable.",
         "",
-        "Visuals — " + item["visual_status"],
+        "Visuals — " + item["visual_status"] + " · " + ", ".join(item.get("visual_types", [])),
         "",
         "## Limits",
         "",
@@ -163,18 +175,35 @@ def index(root):
                 continue
             row = {
                 k: data.get(k)
-                for k in ("platform", "id", "url", "status", "title", "channel", "captured_at")
+                for k in (
+                    "platform",
+                    "id",
+                    "url",
+                    "status",
+                    "title",
+                    "channel",
+                    "captured_at",
+                )
             }
+            row["transcript"] = data.get("transcript_source") or "—"
+            row["visuals"] = ", ".join(data.get("visual_types", [])) or (
+                "samples" if data.get("visual_files") else "—"
+            )
             row["path"] = file.parent.relative_to(root).as_posix() + "/README.md"
             entries.append(row)
         except (OSError, ValueError, AttributeError):
             continue
     write(root / "library.json", entries)
-    lines = ["# Source library", "", "| Source | Channel | Status |", "|---|---|---|"]
+    lines = [
+        "# Source library",
+        "",
+        "| Source | Channel | Transcript | Visuals | Status |",
+        "|---|---|---|---|---|",
+    ]
     for row in entries:
         name = escape(row["title"] or row["id"])
         lines.append(
-            f"| [{name}]({row['path']}) | {escape(row['channel'] or '—')} | {escape(row['status'])} |"
+            f"| [{name}]({row['path']}) | {escape(row['channel'] or '—')} | {escape(row['transcript'])} | {escape(row['visuals'])} | {escape(row['status'])} |"
         )
     write(root / "Library.md", "\n".join(lines))
 
@@ -183,7 +212,7 @@ def timed(rows):
     return "\n".join(f"[{visuals.clock(t)}] {s}" for t, s in rows)
 
 
-def captions(folder, item, a):
+def captions(folder, item, a, video):
     if a.transcript:
         path = Path(a.transcript)
         if path.stat().st_size > 64 * 1024 * 1024:
@@ -192,6 +221,8 @@ def captions(folder, item, a):
     elif a.captions and item["platform"] == "youtube":
         raw, item["language"] = api.authorized_captions(item["id"], a.language or item["language"])
         origin = "authorized YouTube captions"
+    elif video:
+        raw, origin, item["language"] = previews.track(video, a.language or item["language"])
     else:
         return []
     text = raw.decode("utf-8-sig").strip()
@@ -206,17 +237,38 @@ def captions(folder, item, a):
     return rows
 
 
-def process_media(folder, item, a, parts, rows):
+def process_media(folder, item, a, parts, rows, video, cover):
     notes = item["notes"]
     media = [(i, Path(p).resolve()) for i, p in enumerate(a.media, 1)]
     samples, texts, files = [], [], []
     with tempfile.TemporaryDirectory(prefix="capture-media-") as temp:
-        if a.instagram_media and not media:
+        if (a.instagram_media or a.smart) and not media:
             for i, part in enumerate(parts, 1):
                 try:
                     media.append((i, api.media_file(part, Path(temp), i)))
                 except Exception:
                     notes.append(f"Media {i} unavailable. Its place is reserved.")
+        if not media and video:
+            try:
+                result = previews.storyboard(video, folder / "visuals", rows)
+                files.extend(result["files"])
+                samples.append(result)
+                notes.append("YouTube storyboard previews only. Times are approximate.")
+                if result["missed"]:
+                    notes.append("Some preview sheets were unavailable.")
+            except Exception:
+                notes.append("No usable storyboard. Check preview availability and Pillow.")
+        if not media and cover:
+            try:
+                preview = api.media_file({"media_url": cover, "media_type": "IMAGE"}, Path(temp), 0)
+                target = folder / "visuals"
+                result = visuals.sample(preview, target, [], [], 0)
+                (target / result["files"][0]).rename(target / "cover.jpg")
+                samples.append(dict(type="cover", files=["cover.jpg"]))
+                files.append("cover.jpg")
+                notes.append("Instagram cover only. No footage or slide sequence verified.")
+            except Exception:
+                notes.append("Public cover unavailable.")
         if not media and a.whisper:
             notes.append("Local transcription requires a video file.")
         for i, f in media:
@@ -224,9 +276,13 @@ def process_media(folder, item, a, parts, rows):
             if not f.is_file() or ext not in VIDEOS | IMAGES:
                 raise ValueError("Supply a supported local image or video.")
             cues = rows
-            if ext in VIDEOS and not item["transcript_source"] and a.whisper:
+            if ext in VIDEOS and not item["transcript_source"] and (a.whisper or a.smart):
                 try:
-                    cues, lang = visuals.whisper(f, a.whisper)
+                    cues, lang = visuals.whisper(f, a.whisper or "auto")
+                    if cues and len("".join(text for _, text in cues).strip()) < 5:
+                        notes.append(
+                            f"Very short speech detection in media {i}. Verify against audio."
+                        )
                     if cues:
                         texts.append(f"# Media {i} · {lang}\n\n" + timed(cues))
                         item["language"] = item["language"] or lang
@@ -264,6 +320,7 @@ def process_media(folder, item, a, parts, rows):
     sheets = (
         visuals.sheets(folder / "visuals", [folder / "visuals" / f for f in files]) if files else []
     )
+    item["visual_types"] = sorted({m["type"] for m in samples})
     write(folder / "sampling.json", {"media": samples, "sheets": sheets})
     write(
         folder / "visual-details.md",
@@ -289,20 +346,43 @@ def build(folder, link, a, signature):
         transcript_source=None,
         notes=notes,
         inputs=signature,
+        no_api=a.no_api,
     )
+    video, cover = None, None
     if a.offline:
         notes.append("Offline capture. No platform metadata requested.")
     else:
         try:
             if platform == "youtube":
-                item.update(api.youtube(url, code, notes))
+                item.update(api.youtube(url, code, notes, a.no_api))
             else:
-                data, parts = api.instagram(code, a.handle, notes)
+                data, parts, cover = api.instagram_source(
+                    url, code, a.handle, notes, a.smart, a.no_api
+                )
                 item.update(data)
         except ValueError as exc:
             notes.append(str(exc))
         except Exception:
             notes.append("Metadata provider failed. Check configuration.")
+        if platform == "youtube" and a.smart and not a.media:
+            try:
+                video = previews.inspect_video(url, code)
+                for key, source in (
+                    ("channel", "channel"),
+                    ("description", "description"),
+                    ("title", "title"),
+                    ("likes", "like_count"),
+                    ("views", "view_count"),
+                    ("comments", "comment_count"),
+                    ("subscribers", "channel_follower_count"),
+                    ("language", "language"),
+                ):
+                    if item.get(key) is None:
+                        item[key] = video.get(source)
+                item.setdefault("provider", "YouTube public metadata")
+                item["public_metadata"] = True
+            except Exception:
+                notes.append("Public video lookup failed. Check yt-dlp and availability.")
     desc = item["description"] or ""
     write(folder / "description.md", desc or "Description unavailable.")
     urls = dict.fromkeys(re.findall(r"https?://[^\s<>]+", desc))
@@ -312,13 +392,13 @@ def build(folder, link, a, signature):
         + ("\n".join("- " + u for u in urls) or "No links available."),
     )
     try:
-        rows = captions(folder, item, a)
+        rows = captions(folder, item, a, video)
     except Exception as exc:
         if a.transcript:
             raise
         notes.append(str(exc) if type(exc) is ValueError else "Caption request failed.")
         rows = []
-    process_media(folder, item, a, parts, rows)
+    process_media(folder, item, a, parts, rows, video, cover)
     report(folder, item)
 
 
@@ -365,15 +445,40 @@ def capture(root, link, a):
     signature = input_signature(a)
     if folder.exists() and not a.refresh:
         item = check(folder, url)
+        if a.no_api and (item.get("provider") or "").endswith("API"):
+            raise ValueError(
+                "Existing authenticated capture. Use a separate --destination for no-API tests."
+            )
         if now() - datetime.fromisoformat(item["captured_at"]) >= timedelta(days=30):
             raise ValueError("Expired record. Remove it or refresh with authorized inputs.")
-        if signature != item.get("inputs") and (
-            a.media or a.transcript or a.captions or a.instagram_media or a.handle
+        limited = item["status"] in ("metadata only", "link only")
+        # Upgrade old bookmarks, or a previous unauthenticated run after setup.
+        upgrade = False
+        if a.smart and not (a.offline or a.media or a.transcript):
+            upgrade = limited and signature != item.get("inputs")
+            if (
+                not a.no_api
+                and not (item.get("provider") or "").endswith("API")
+                and (
+                    limited
+                    or item.get("no_api")
+                    or item.get("provider") == "Instagram public preview"
+                )
+                and not (folder / "observations.json").exists()
+                and api.credential(platform)
+                and (platform == "youtube" or api.credential("account"))
+            ):
+                upgrade = True
+        if (
+            not upgrade
+            and signature != item.get("inputs")
+            and (a.media or a.transcript or a.captions or a.instagram_media or a.handle)
         ):
             raise ValueError(
                 "Existing source preserved. Reuse without attachments or --refresh with all inputs."
             )
-        return "reused", folder
+        if not upgrade:
+            return "reused", folder
     with tempfile.TemporaryDirectory(prefix=".capture-", dir=root) as temp:
         stage = Path(temp).resolve() / "source"
         stage.mkdir()
@@ -386,8 +491,13 @@ def capture(root, link, a):
             if (
                 (old.get("provider") and not new.get("provider"))
                 or (
-                    old.get("provider") == "YouTube Data API"
-                    and new.get("provider") == "YouTube oEmbed"
+                    (old.get("provider") or "").endswith("API")
+                    and old.get("provider") != new.get("provider")
+                )
+                or (
+                    new.get("visual_types") == ["cover"]
+                    and old.get("visual_files")
+                    and old.get("visual_types") != ["cover"]
                 )
                 or (old.get("transcript_source") and not new["transcript_source"])
                 or (old.get("visual_files") and not new["visual_files"])
@@ -422,7 +532,19 @@ def main(args=None):
     p.add_argument("--handle", help="Instagram professional account for Business Discovery")
     p.add_argument("--captions", action="store_true", help="Request authorized YouTube captions")
     p.add_argument(
-        "--instagram-media", action="store_true", help="Process permitted Graph API media"
+        "--instagram-media",
+        action="store_true",
+        help="Process permitted Graph API media",
+    )
+    p.add_argument(
+        "--smart",
+        action="store_true",
+        help="Look up public previews and process authorized media",
+    )
+    p.add_argument(
+        "--no-api",
+        action="store_true",
+        help="Skip platform credentials and authenticated requests",
     )
     p.add_argument("--offline", action="store_true")
     mode = p.add_mutually_exclusive_group()
@@ -433,6 +555,8 @@ def main(args=None):
     mode.add_argument("--setup", choices=api.NAMES)
     mode.add_argument("--disconnect", choices=api.NAMES)
     a = p.parse_args(args)
+    if a.no_api and (a.setup or a.disconnect):
+        p.error("No-API mode excludes account configuration.")
     if a.setup or a.disconnect:
         api.configure(a.setup or a.disconnect, bool(a.disconnect))
         print("System keyring updated.")
@@ -440,9 +564,19 @@ def main(args=None):
     if a.status:
         print("Python", sys.version.split()[0])
         for module in ("PIL", "av", "faster_whisper", "keyring"):
-            print(module, "available" if importlib.util.find_spec(module) else "optional, missing")
+            print(
+                module,
+                "available" if importlib.util.find_spec(module) else "optional, missing",
+            )
+        print("yt-dlp", "available" if shutil.which("yt-dlp") else "optional, missing")
+        if a.no_api:
+            print("Platform credentials skipped.")
+            return 0
         for key in api.NAMES:
-            print(key, "configured (untested)" if api.credential(key) else "not configured")
+            print(
+                key,
+                "configured (untested)" if api.credential(key) else "not configured",
+            )
         return 0
     if a.list:
         a.links += [
@@ -452,6 +586,8 @@ def main(args=None):
         p.error("Give links, --list FILE or --status.")
     if len(a.links) != 1 and (a.media or a.transcript or a.focus or a.finish or a.handle):
         p.error("Attach media, notes, focus times or a handle to one source at a time.")
+    if a.no_api and (a.captions or a.instagram_media):
+        p.error("No-API mode excludes authenticated requests.")
     if a.offline and (a.captions or a.instagram_media):
         p.error("Offline mode excludes API requests.")
     if a.focus and not a.media:

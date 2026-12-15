@@ -10,7 +10,7 @@ Python 3.10 or newer is enough to process links and supplied text. Use the full 
 python -B "<capture.py>" --status
 ```
 
-The status check reports presence, never credential values. Validate connectivity with one authorized link. An embed fallback does not prove a key works. Inspect `provider` in the result.
+Keep the browser closed during capture. Reuse existing settings. For explicit setup, provide links for the user to open in their preferred browser. The status check reports presence, never credential values. Validate connectivity with one authorized link. An embed fallback does not prove a key works. Inspect `provider` in the result.
 
 ## Optional local tools
 
@@ -18,6 +18,7 @@ Use a dedicated persistent Python environment outside the project. If an interpr
 
 | Need | Install |
 | --- | --- |
+| YouTube captions and storyboard samples where permitted | `python -m pip install yt-dlp Pillow` and ensure `yt-dlp` is on PATH |
 | Image slides | `python -m pip install Pillow` |
 | Video sampling | `python -m pip install Pillow av` |
 | Local speech recognition | `python -m pip install faster-whisper` |
@@ -54,7 +55,7 @@ Use a local operating-system credential store. If unavailable, use a trusted env
 
 1. Without setup, pair a post link with authorized local images or a video. Public links alone may yield just a bookmark.
 2. For the supported Facebook Login flow, use a professional Instagram account linked to a Facebook Page. Follow [Meta's onboarding](https://www.postman.com/meta/instagram/documentation/6yqw8pt/instagram-api) to configure your app, permissions and access. App review may be required for other accounts.
-3. Configure the Instagram professional account ID with `--setup account` and the authorized user access token with `--setup instagram`. Test a post belonging to the connected account. For [Business Discovery](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-facebook-login/business-discovery/) also supply the target professional username using `--handle`. A post shortcode alone does not identify a third-party account.
+3. Configure the Instagram professional account ID with `--setup account` and the authorized user access token with `--setup instagram`. Test a post belonging to the connected account. For [Business Discovery](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-facebook-login/business-discovery/) check that the token has the required permissions, including `instagram_manage_insights`. Smart mode looks up the target professional username from a public preview. Use `--handle` only when needed.
 4. The script checks up to 16 pages of 25 media records. This is a local search bound. [Meta rate limits](https://developers.facebook.com/docs/graph-api/overview/rate-limiting/) vary by application and access type. Check the app dashboard if limited. Restricted media, ordinary personal accounts and unavailable fields can remain inaccessible.
 
 ## Data lifecycle

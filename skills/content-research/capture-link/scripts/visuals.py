@@ -3,6 +3,7 @@
 import html
 import math
 import re
+from functools import lru_cache
 
 
 def clock(t):
@@ -23,6 +24,7 @@ def parse(text):
     """Keep original timing and remove overlapping lines from rolling captions."""
     rows = []
     past = {}
+    rolling = "position:" in text[:500]
     current = None
     end = 0
     for line in text.replace("\r\n", "\n").splitlines() + [""]:
@@ -33,12 +35,12 @@ def parse(text):
             if end <= current:
                 raise ValueError("Invalid caption interval.")
             continue
-        if not line.strip():
+        if not line:
             current = None
             continue
         if current is not None:
             clean = html.unescape(re.sub("<[^>]+>", "", line)).strip()
-            if clean and current >= past.get(clean, -1):
+            if clean and current >= past.get(clean, -1) + (0.02 if rolling else 0):
                 rows.append((current, clean))
             past[clean] = end
         else:
@@ -48,14 +50,25 @@ def parse(text):
     return rows
 
 
+@lru_cache(maxsize=1)
+def engine_for(model):
+    from faster_whisper import WhisperModel
+
+    for name in ("small", "base", "tiny") if model == "auto" else (model,):
+        try:
+            return WhisperModel(name, device="cpu", compute_type="int8", local_files_only=True)
+        except (ValueError, OSError, RuntimeError):
+            continue
+    raise ValueError("No cached speech model.")
+
+
 def whisper(source, model):
     import av
     import numpy as np
-    from faster_whisper import WhisperModel
 
     # Decode directly, including on recent PyAV releases. Bound memory on long recordings.
     records, language = [], None
-    engine = WhisperModel(model, device="cpu", compute_type="int8", local_files_only=True)
+    engine = engine_for(model)
 
     def transcribe(chunk, offset):
         nonlocal language
@@ -185,7 +198,12 @@ def sample(source, folder, rows, focus, index, chapters=""):
                 if t in anchors
                 else "change"
             )
-            priority = {"focus": 1000, "speech/chapters": 40, "overview": 35, "change": 0}[tag]
+            priority = {
+                "focus": 1000,
+                "speech/chapters": 40,
+                "overview": 35,
+                "change": 0,
+            }[tag]
             if change < 3 and not priority:
                 continue
             candidates.append((priority + change, actual, tag, small))
