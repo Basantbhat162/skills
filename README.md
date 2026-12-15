@@ -1,13 +1,14 @@
-# Product review skills for Claude Code and Codex
+# Product review and research skills for Claude Code and Codex
 
-Find layout bugs, test a user journey, or review the evidence behind a release decision. These **12 agent skills** give you four ways to start. Each review leaves your product files untouched.
+Collect YouTube and Instagram research, find layout bugs, test user journeys or review the evidence behind a release decision. These **13 agent skills** give you five ways to start.
 
-[Install](#install) · [Browse all 12 skills](skills/) · [Design audit guide](docs/design.md) · [Panel guide](docs/panels.md) · [MIT license](LICENSE)
+[Install](#install) · [Browse all 13 skills](skills/) · [Capture Link](skills/content-research/capture-link/) · [Design audits](docs/design.md) · [Panels](docs/panels.md) · [MIT license](LICENSE)
 
-## Choose a review
+## Choose a task
 
 | What do you want to know? | Start with | What you get |
 | --- | --- | --- |
+| What did the creator say and show? | [`/capture-link`](skills/content-research/capture-link/) | A local index of YouTube and Instagram sources, available transcripts and visual evidence |
 | Does the page work across screen sizes? | [`/ask-design`](skills/design/ask-design/) | One UI audit with screenshots, measurements and missed test cases |
 | What could block this release? | [`/expert-panel-review`](skills/product-review/expert-panel-review/) | Prioritized findings across UX, accessibility, performance and engineering |
 | Where do people struggle with a task? | [`/user-panel-review`](skills/user-research/user-panel-review/) | A walkthrough that separates observed friction from hypotheses to test |
@@ -15,7 +16,7 @@ Find layout bugs, test a user journey, or review the evidence behind a release d
 
 ## Install
 
-[Design](skills/design/) · [Product review](skills/product-review/) · [Security](skills/security/) · [User research](skills/user-research/)
+[Content research](skills/content-research/) · [Design](skills/design/) · [Product review](skills/product-review/) · [Security](skills/security/) · [User research](skills/user-research/)
 
 With Node.js installed, run this from your project and choose the skills you want.
 
@@ -30,6 +31,12 @@ For security only, run `npx skills add Basantbhat162/skills --skill security-pan
 Prefer a manual install? Open a [category](skills/) and copy the individual folders containing `SKILL.md` into `.claude/skills/` for Claude Code or `.agents/skills/` for Codex. Keep them side by side. The design checks also need [Playwright and a Chromium browser](docs/design.md#browser-setup).
 
 ## Try it in your current chat
+
+For **Capture Link**, paste the following into a coding agent with local file and command access.
+
+> Install only capture-link from https://github.com/Basantbhat162/skills in this project. Verify its scripts, then use it on the links I provide.
+
+Run `/capture-link` in Claude Code or `$capture-link` in Codex with your links. Open `Sources/Library.md` for results. For transcripts and visual samples, supply authorized files or connect a supported account. [See access limits and setup](skills/content-research/capture-link/references/setup.md).
 
 If Claude Code already knows which local demo you’re working on, type one command.
 
