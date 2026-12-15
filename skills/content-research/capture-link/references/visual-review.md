@@ -26,6 +26,6 @@ python -B "<skill>/scripts/capture.py" "<url>" --verify
 
 Use the same destination throughout. Finish replaces the note list. Include existing observations you want to keep. The script checks that every referenced image exists. It cannot establish whether an interpretation is true.
 
-YouTube storyboard previews use up to 18 sheets selected from an overview, chapters and speech cues. Their times are approximate. A cover can support only a description of that image. Check uncertain names and short Whisper fragments against other evidence before relying on them.
+YouTube storyboard previews use up to 18 sheets selected from an overview, chapters and speech cues. Their times are approximate. A sample marked `cover` or named `cover-*.jpg` is only a thumbnail. Describe that image separately and leave motion, audio and the rest of the video unverified. Check uncertain names and short Whisper fragments against other evidence before relying on them.
 
 The local video pass samples up to 181 evenly distributed moments plus cue and chapter probes. The sampler ranks changes, retains a selection of distinct views and adds requested focus moments. Brief events and tiny changes can escape detection. Sampling is never a frame-by-frame guarantee. Do not claim whole-video coverage or analyze a thumbnail as footage.

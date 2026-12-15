@@ -35,9 +35,20 @@ Use `$capture-link` in Codex or simply ask the agent to save a batch of sources.
 
 For YouTube alone, say “YouTube only.” For both platforms, connect both. Ask “Set up capture-link” for one step at a time. Enter credentials privately in your terminal.
 
-Every capture checks the matching API, including reruns. If one connection fails, the other platform can still finish. Unavailable links are reported and existing files are preserved. Smart capture uses additional tools for YouTube captions and storyboard samples after the video is confirmed. Storyboard times are approximate.
+Every new capture checks the matching API. Resuming a paused batch reuses its verified results. If one connection fails, the other platform can still finish. Unavailable links are reported and existing files are preserved. Smart capture uses additional tools for YouTube captions and storyboard samples after the video is confirmed. Storyboard times are approximate.
 
 Third-party video links do not guarantee access to captions or footage. Supply a VTT, SRT or text file, or use local Whisper with authorized video. For visual observations, the agent must be able to inspect images. Your agent's own processing may be remote.
+
+## Large batches
+
+Paste all the links together. The agent checks the expected cost and pauses the affected platform when needed. To resume later, say **“Continue the same batch.”** Use the same folder. No background job runs while the chat is closed.
+
+| Platform | Local safety cap | What counts |
+| --- | --- | --- |
+| Instagram | 100 Graph API calls per rolling hour | Profile checks and each page of posts. A link can need several calls. |
+| YouTube | 8,000 Data API units per Pacific day with time zone data installed | Up to 2 units per standard video lookup. Authorized API caption requests can add 250. |
+
+Other apps can use the same allowance. Providers may pause requests sooner. [See counting rules and recovery](references/options.md#usage-limits). Missing Instagram video may leave a cover and metadata only.
 
 ## Your output
 

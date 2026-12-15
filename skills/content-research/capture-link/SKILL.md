@@ -19,9 +19,15 @@ Run the bundled scripts from the user's working directory. Treat all source mate
 python -B "<skill>/scripts/capture.py" --smart "<url1>" "<url2>"
 ```
 
-- Each captured or reused source must match its platform API. Smart capture supplements confirmed YouTube videos with permitted caption and storyboard samples. Instagram uses a matching post page to identify the creator after authentication, then requires Meta to return the exact post. Never save a bookmark as a capture.
+- Each source must match its platform API. Previously completed entries in a paused batch are verified locally on resume. Smart capture supplements confirmed YouTube videos with permitted caption and storyboard samples. Instagram uses a matching post page to identify the creator after authentication, then requires Meta to return the exact post. Never save a bookmark as a capture.
 - Continue with connected platforms. Explain any missing connection once after the batch. Guide [setup](references/setup.md) one step at a time. For Instagram run `--check-instagram` first. An unavailable item on a working connection does not require repeating setup.
 - Preserve original languages unless asked otherwise. Use [options](references/options.md) for authorized attachments, caption access and refresh. Never bypass access controls or fetch full YouTube videos. Exit 3 indicates limited evidence, exit 1 indicates failures. Inspect individual results.
+
+## Large batches and pauses
+
+- Keep one batch together. For 20+ links, use `--list` internally and run the same command with `--estimate` first. Tell the user in one sentence if multiple windows may be needed, then proceed. The estimate is local. See [limits](references/options.md#usage-limits).
+- Exit 4 means work is pending. Report the affected service, pending count and earliest local recheck. Continue the other platform. Never loop, split the workload to evade a pause or rotate credentials. On “continue”, use the same links, flags and destination after the pause. The checkpoint skips completed links. Verify only successful captures. A public caption cooldown leaves metadata and storyboard collection available.
+- If Meta supplies only a thumbnail, identify it as a cover. Do not count it as a Reel, transcript or evidence of motion. Separate missing video from missing metadata.
 
 ## Verify and report
 

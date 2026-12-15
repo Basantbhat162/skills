@@ -18,6 +18,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import previews  # noqa: E402
 import providers as api  # noqa: E402
+import quota  # noqa: E402
 import visuals  # noqa: E402
 
 FIELDS = "title description channel channel_url subscribers followers views likes comments published duration language thumbnail_url".split()
@@ -232,12 +233,14 @@ def captions(folder, item, a, video):
         raw, item["language"] = api.authorized_captions(item["id"], a.language, item["language"])
         origin = "authorized YouTube captions"
     elif video:
-        if a.caption_limit:
+        if a.caption_limit or quota.cooling_down("public-captions"):
+            a.caption_limit = True
             raise ValueError("Caption rate limit reached. Retry later.")
         try:
             raw, origin, item["language"] = previews.track(video, a.language, item["language"])
         except previews.CaptionLimit as exc:
             a.caption_limit = True
+            quota.pause("public-captions", 3600)
             raise ValueError(str(exc)) from None
     else:
         return []
@@ -257,12 +260,27 @@ def process_media(folder, item, a, parts, rows, video):
     notes = item["notes"]
     media = [(i, Path(p).resolve()) for i, p in enumerate(a.media, 1)]
     samples, texts, files = [], [], []
+    covers = set()
     with tempfile.TemporaryDirectory(prefix="capture-media-") as temp:
         if (a.instagram_media or a.smart) and not media:
             for i, part in enumerate(parts, 1):
                 try:
                     media.append((i, api.media_file(part, Path(temp), i)))
                 except Exception:
+                    thumb = part.get("thumbnail_url")
+                    if thumb and part.get("media_type") == "VIDEO":
+                        try:
+                            cover = api.media_file(
+                                {"media_type": "IMAGE", "media_url": thumb}, Path(temp), i
+                            )
+                            media.append((i, cover))
+                            covers.add(i)
+                            notes.append(
+                                f"Media {i}: Meta supplied a cover only. Video, audio and motion unverified."
+                            )
+                            continue
+                        except (ValueError, OSError):
+                            pass
                     notes.append(f"Media {i} unavailable. Its place is reserved.")
         if not media and video:
             try:
@@ -304,6 +322,10 @@ def process_media(folder, item, a, parts, rows, video):
                 result = visuals.sample(
                     f, folder / "visuals", cues, a.focus, i, item["description"] or ""
                 )
+                if i in covers:
+                    name = f"cover-{i:03}.jpg"
+                    (folder / "visuals" / result["files"][0]).rename(folder / "visuals" / name)
+                    result = {"files": [name], "type": "cover"}
                 samples.append(dict(index=i, **result))
                 files.extend(result["files"])
                 if result.get("missed"):
@@ -318,7 +340,8 @@ def process_media(folder, item, a, parts, rows, video):
         write(folder / "transcript.md", "\n\n".join(texts))
         item["transcript_source"] = "local Whisper"
     if (
-        any(f.suffix.lower() in VIDEOS for _, f in media)
+        covers
+        or any(f.suffix.lower() in VIDEOS for _, f in media)
         or (not media and item.get("format") != "IMAGE")
     ) and not item["transcript_source"]:
         notes.append("No transcript. Supply captions or local video with speech recognition.")
@@ -372,6 +395,8 @@ def build(folder, link, a, signature, source):
     )
     try:
         rows = captions(folder, item, a, video)
+    except quota.Paused:
+        raise
     except Exception as exc:
         if a.transcript:
             raise
@@ -472,7 +497,7 @@ def capture(root, link, a):
         if platform == "youtube":
             data, parts = api.youtube(code, notes), []
         else:
-            data, parts = api.instagram(url, code, a.handle, notes, a.smart)
+            data, parts = api.instagram(url, code, a.handle, notes, a.smart, a.batch)
     group = root / ("YouTube" if platform == "youtube" else "Instagram")
     if not (a.verify or a.finish):
         if not root.exists():
@@ -505,11 +530,23 @@ def capture(root, link, a):
         item = check(folder, url)
         if now() - datetime.fromisoformat(item["captured_at"]) >= timedelta(days=30):
             raise ValueError("Expired record. Remove it or refresh with authorized inputs.")
-        upgrade = item.get("provider") != data["provider"] or (
-            a.smart
-            and item["status"] == "metadata only"
-            and signature != item.get("inputs")
+        # Upgrade an earlier metadata-only Reel if a cover or video is now available.
+        can_fill = (
+            platform == "instagram"
+            and a.smart
             and not (a.media or a.transcript)
+            and item["status"] == "metadata only"
+            and any(p.get("thumbnail_url") or p.get("media_url") for p in parts)
+        )
+        upgrade = (
+            can_fill
+            or item.get("provider") != data["provider"]
+            or (
+                a.smart
+                and item["status"] == "metadata only"
+                and signature != item.get("inputs")
+                and not (a.media or a.transcript)
+            )
         )
         if (
             not upgrade
@@ -563,6 +600,7 @@ def capture(root, link, a):
                 )
                 or (old.get("transcript_source") and not new["transcript_source"])
                 or (old.get("visual_files") and not new["visual_files"])
+                or ("video" in old.get("visual_types", []) and "video" not in new["visual_types"])
             ):
                 raise ValueError("Refresh lost source material. Kept existing capture.")
             archive = root / ".history" / name
@@ -610,6 +648,9 @@ def main(args=None):
     mode.add_argument("--finish", help="JSON file containing reviewed observations")
     mode.add_argument("--status", action="store_true")
     mode.add_argument(
+        "--estimate", action="store_true", help="Estimate this batch without network or capture"
+    )
+    mode.add_argument(
         "--check-instagram",
         action="store_true",
         help="Test saved Instagram access without showing credentials",
@@ -618,6 +659,7 @@ def main(args=None):
     mode.add_argument("--disconnect", choices=api.NAMES)
     a = p.parse_args(args)
     a.caption_limit = False
+    a.batch = api.InstagramBatch()
     if a.check_instagram:
         if a.instagram != "auto":
             p.error("Instagram check requires an enabled connection.")
@@ -630,6 +672,9 @@ def main(args=None):
         return 0
     if a.status:
         print("Python", sys.version.split()[0])
+        quota.describe("youtube")
+        if a.instagram != "skip":
+            quota.describe("instagram")
         for module in ("PIL", "av", "faster_whisper", "keyring"):
             print(
                 module,
@@ -667,7 +712,41 @@ def main(args=None):
         )
     ):
         raise ValueError("Existing unrelated index. Choose a different --destination.")
-    failures = partial = skipped = saved = 0
+    # Checkpoint only a multi-link capture. Repeating the same input resumes that run.
+    active = not (a.verify or a.finish)
+    unique = {}
+    for raw in a.links:
+        try:
+            platform, code, url = api.parse_link(raw)
+        except ValueError:
+            continue
+        if platform == "instagram" and a.instagram == "skip":
+            continue
+        unique[url] = platform
+    progress = None
+    done = set()
+    if active and len(unique) > 1:
+        flags = [a.smart, a.captions, a.instagram_media, a.refresh, a.language, a.whisper]
+        key = hashlib.sha256(json.dumps([sorted(unique), flags]).encode()).hexdigest()[:16]
+        progress = root / (".capture-progress-" + key + ".json")
+        if progress.is_symlink():
+            raise ValueError("Unexpected progress link.")
+        if marker.is_file() and progress.exists():
+            done = set(read(progress)["done"]) & set(unique)
+    paused = {}
+    if active:
+        for platform in ("instagram", "youtube"):
+            count = sum(p == platform and url not in done for url, p in unique.items())
+            if count:
+                if quota.describe(platform, count, a.captions):
+                    paused[platform] = True
+                if platform == "youtube" and a.smart and not a.captions:
+                    a.caption_limit = quota.cooling_down("public-captions")
+    if a.estimate:
+        if not unique:
+            raise ValueError("No supported links selected.")
+        return 0
+    failures = partial = skipped = saved = pending = 0
     initial_handle = a.handle
     seen = set()
     for n, raw in enumerate(a.links, 1):
@@ -680,6 +759,30 @@ def main(args=None):
                 print(n, "duplicate in batch")
                 continue
             seen.add(link[2])
+            if link[2] in done:
+                # Completed entries are verified locally as part of this same batch.
+                group = root / ("YouTube" if link[0] == "youtube" else "Instagram")
+                oldname = (
+                    link[0] + "-" + link[1] + "-" + hashlib.sha256(link[2].encode()).hexdigest()[:8]
+                )
+                if group.resolve() != group:
+                    raise ValueError("Use a real platform folder.")
+                old = locate(group, link[1], oldname) if group.exists() else group / oldname
+                if old.resolve() != old:
+                    raise ValueError("Unexpected linked source.")
+                checked = check(old, link[2]) if old.exists() else {}
+                if checked.get("provider") in (
+                    "YouTube Data API",
+                    "Instagram Graph API",
+                ) and now() - datetime.fromisoformat(checked["captured_at"]) < timedelta(days=30):
+                    print(n, "already completed", link[1])
+                    saved += 1
+                    partial += int(checked["status"] not in ("reviewed", "review pending"))
+                    continue
+                done.discard(link[2])
+            if link[0] in paused:
+                pending += 1
+                continue
             if link[0] == "instagram" and not a.handle:
                 parts = [p for p in api.urlsplit(raw).path.split("/") if p]
                 if len(parts) == 3:
@@ -690,24 +793,39 @@ def main(args=None):
                 a.handle = initial_handle
             item = read(folder / "metadata.json")
             saved += 1
+            if progress:
+                done.add(link[2])
+                write(progress, {"done": sorted(done)})
+                if saved % 10 == 0:
+                    index(root)
             print(n, result, item["status"], folder, flush=True)
             if item["status"] not in ("reviewed", "review pending"):
                 partial += 1
             for note in item["notes"]:
                 print("  -", note)
+        except quota.Paused as exc:
+            paused[link[0]] = str(exc)
+            print(n, link[1], str(exc), flush=True)
+            pending += 1
         except Exception as exc:
             print(n, "failed", str(exc) if type(exc) is ValueError else type(exc).__name__)
             failures += 1
     if a.caption_limit:
         print(
-            "YouTube caption rate limit reached. Retry missing tracks later with --smart in the same folder."
+            "YouTube public caption rate limit reached. Local cooldown is one hour. Retry missing tracks later with --smart in the same folder."
         )
     if not a.verify and saved:
         index(root)
+    if pending:
+        print(
+            f"{pending} pending. Repeat this batch with the same options and destination after the pause."
+        )
+    elif progress and progress.exists():
+        progress.unlink()
     print(
         f"{len(a.links)} inputs, {len(seen)} unique supported links, {skipped} skipped, {partial} limited, {failures} failed."
     )
-    return 1 if failures else 3 if partial and not a.verify else 0
+    return 4 if pending else 1 if failures else 3 if partial and not a.verify else 0
 
 
 if __name__ == "__main__":
@@ -716,5 +834,8 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception as exc:
-        print(str(exc) if type(exc) is ValueError else type(exc).__name__, file=sys.stderr)
+        print(
+            str(exc) if type(exc) in (ValueError, quota.Paused) else type(exc).__name__,
+            file=sys.stderr,
+        )
         sys.exit(1)

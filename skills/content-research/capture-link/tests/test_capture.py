@@ -14,7 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import capture
 import previews
 import providers
+import quota
 import visuals
+from providers import fetch as real_fetch
 
 YT = "https://youtu.be/AbcDEF_12-3"
 IG = "https://www.instagram.com/p/Post_A/"
@@ -28,6 +30,9 @@ class Library(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.library = self.root / "Source collection"
+        db = patch.object(quota, "DB", self.root / "usage.sqlite3")
+        db.start()
+        self.addCleanup(db.stop)
         for key in ("credential", "fetch"):
             mock = patch.object(providers, key, return_value="")
             setattr(self, key, mock.start())
@@ -387,6 +392,142 @@ class Library(unittest.TestCase):
         self.assertEqual((meta["likes"], meta["subscribers"]), ("0", "12300"))
         self.assertIn("example.org", (self.folder() / "resources.md").read_text())
         self.assertNotIn("test-only", json.dumps(meta))
+
+    def test_graph_after_cursor_only_and_repeated(self):
+        page = {"media": {"data": [], "paging": {"cursors": {"after": "next_page"}}}}
+        self.fetch.side_effect = [page, page]
+        out = self.run_capture(IG, exit=1)
+        self.assertIn("repeated", out)
+        self.assertEqual(self.fetch.call_count, 2)
+
+    def test_page_four_and_reuse(self):
+        second = "https://www.instagram.com/reel/B/"
+        self.fetch.side_effect = [
+            {"media": {"data": [], "paging": {"cursors": {"after": str(i)}}}} for i in range(3)
+        ] + [{"media": {"data": [{"permalink": IG}, {"permalink": second}]}}]
+        self.run_capture(IG, second)
+        self.assertEqual(self.fetch.call_count, 4)
+        self.assertEqual(len(capture.read(self.library / "library.json")), 2)
+
+    @unittest.skipUnless(PIL, "requires Pillow")
+    def test_video_with_only_thumbnail(self):
+        from PIL import Image
+
+        def stub(url, *args, **kwargs):
+            if "dest" in kwargs:
+                Image.new("RGB", (40, 40), "blue").save(kwargs["dest"])
+                return
+            return {
+                "media": {
+                    "data": [
+                        {
+                            "permalink": IG,
+                            "media_type": "VIDEO",
+                            "thumbnail_url": "https://img.cdninstagram.com/a?secret=123",
+                        }
+                    ]
+                }
+            }
+
+        self.fetch.side_effect = stub
+        self.run_capture(IG, "--instagram-media")
+        data = capture.read(self.folder() / "metadata.json")
+        self.assertEqual(data["visual_types"], ["cover"])
+        self.assertFalse(data["transcript_source"])
+        self.assertNotIn("secret", json.dumps(data))
+        self.run_capture(IG, "--verify", exit=0)
+
+    def test_200_instagram_calls_resume_and_isolate(self):
+        import re
+
+        links = [f"https://www.instagram.com/author{i}/p/item{i}/" for i in range(200)]
+        requests = []
+
+        def simulate(url, params, headers):
+            if url.startswith(providers.GRAPH):
+                quota.budget("instagram", 1)
+                i = int(re.search(r"author(\d+)", params["fields"])[1])
+                requests.append(i)
+                return {"business_discovery": {"media": {"data": [{"permalink": links[i]}]}}}
+            return self.response(url, params, headers)
+
+        self.fetch.side_effect = simulate
+        with patch.object(quota.time, "time", return_value=1800000000):
+            output = self.run_capture(*links, YT, links[0], exit=4)
+            self.assertIn("100 pending", output)
+            self.assertEqual(len(requests), 100)
+            self.assertEqual(len(capture.read(self.library / "library.json")), 101)
+            self.run_capture(*links, YT, exit=4)
+            self.assertEqual(len(requests), 100)
+        with patch.object(quota.time, "time", return_value=1800003602):
+            output = self.run_capture(*links, YT)
+            self.assertEqual(output.count("already completed"), 101)
+            self.assertEqual(requests, list(range(200)))
+            self.assertFalse(list(self.library.glob(".capture-progress*")))
+            self.assertEqual(len(capture.read(self.library / "library.json")), 201)
+
+    def test_estimate_is_local_and_deduplicated(self):
+        urls = [f"https://youtu.be/{i:011}" for i in range(200)]
+        report = self.run_capture(*urls, urls[0], "--estimate", exit=0)
+        self.assertIn("200 links, up to 400 units", report)
+        self.fetch.assert_not_called()
+        self.credential.assert_not_called()
+        self.assertFalse(self.library.exists())
+
+    def test_real_request_guard_precedes_transport(self):
+        from urllib.error import HTTPError
+
+        endpoint = providers.GRAPH + "123"
+        with patch.object(providers, "build_opener") as opener:
+            opener.return_value.open.side_effect = HTTPError(
+                endpoint, 400, "limit", {}, io.BytesIO(b'{"error":{"code":80002}}')
+            )
+            with self.assertRaises(quota.Paused):
+                real_fetch(endpoint)
+            with self.assertRaises(quota.Paused):
+                real_fetch(endpoint)
+            opener.return_value.open.assert_called_once()
+            self.assertEqual(quota.budget("instagram")[0], 99)
+            self.assertEqual(quota.budget("youtube")[0], 8000)
+
+    def test_real_youtube_quota_error(self):
+        from urllib.error import HTTPError
+
+        endpoint = "https://www.googleapis.com/youtube/v3/captions/demo"
+        with patch.object(providers, "build_opener") as opener:
+            opener.return_value.open.side_effect = HTTPError(
+                endpoint,
+                403,
+                "limit",
+                {},
+                io.BytesIO(b'{"error":{"errors":[{"reason":"quotaExceeded"}]}}'),
+            )
+            with self.assertRaises(quota.Paused):
+                real_fetch(endpoint)
+            with self.assertRaises(quota.Paused):
+                real_fetch(endpoint)
+            opener.return_value.open.assert_called_once()
+            self.assertEqual(quota.budget("youtube")[0], 7800)
+
+    def test_youtube_costs_and_limits(self):
+        base = "https://www.googleapis.com/youtube/v3/"
+        self.assertEqual(
+            [quota.cost(base + x)[1] for x in ("videos", "channels", "captions", "captions/id")],
+            [1, 1, 50, 200],
+        )
+        quota.budget("youtube", 7900)
+        with self.assertRaises(quota.Paused):
+            quota.budget("youtube", 200)
+        self.assertEqual(quota.budget("youtube")[0], 100)
+        self.assertEqual(quota.budget("instagram")[0], 100)
+
+    def test_usage_threshold_and_retry(self):
+        quota.notice({"X-Business-Use-Case-Usage": '{"1":[{"total_cputime":86}]}'})
+        with self.assertRaises(quota.Paused):
+            quota.budget("instagram", 1)
+        with self.assertRaises(quota.Paused):
+            quota.limit("youtube", {"Retry-After": "7200"})
+        self.assertGreater(quota.budget("youtube")[1], quota.time.time() + 7100)
 
     def test_graph_pagination(self):
         self.credential.return_value = "123"

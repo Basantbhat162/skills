@@ -5,10 +5,13 @@ import json
 import os
 import re
 import sys
+from collections import OrderedDict
 from html.parser import HTMLParser
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+import quota
 
 NAMES = {
     "youtube": "YOUTUBE_API_KEY",
@@ -94,8 +97,13 @@ class NoRedirect(HTTPRedirectHandler):
 def fetch(endpoint, params=None, headers=None, kind="json", dest=None):
     url = endpoint + ("?" + urlencode(params) if params else "")
     req = Request(url, headers=headers or {})
+    platform, units = quota.cost(endpoint)
+    if platform:
+        quota.budget(platform, units)
     try:
         with build_opener(NoRedirect).open(req, timeout=25) as response:
+            if platform == "instagram":
+                quota.notice(response.headers)
             if dest:
                 mime = response.headers.get_content_type()
                 if not mime.startswith(("image/", "video/")):
@@ -126,17 +134,35 @@ def fetch(endpoint, params=None, headers=None, kind="json", dest=None):
                 return data
             return json.loads(data)
     except HTTPError as exc:
-        if endpoint.startswith("https://graph.facebook.com/"):
+        if kind == "vtt" and not platform and exc.code == 429:
+            try:
+                quota.limit("public-captions", exc.headers or {})
+            except quota.Paused:
+                raise ValueError("HTTP 429") from None
+        if kind == "head" and exc.code == 429:
+            quota.limit("creator-lookup", exc.headers or {})
+        if platform == "youtube":
+            try:
+                details = json.loads(exc.read(16384))["error"]
+                reasons = {row["reason"] for row in details.get("errors", [])}
+            except Exception:
+                reasons = set()
+            if reasons & {"quotaExceeded", "dailyLimitExceeded"}:
+                quota.limit(platform, exc.headers or {}, daily=True)
+            if exc.code == 429 or reasons & {"rateLimitExceeded", "userRateLimitExceeded"}:
+                quota.limit(platform, exc.headers or {})
+        if platform == "instagram":
+            quota.notice(exc.headers or {})
             try:
                 error = json.loads(exc.read(16384))["error"]["code"]
             except Exception:
                 error = None
+            if exc.code == 429 or error in (4, 17, 32, 613, 80002):
+                quota.limit(platform, exc.headers or {})
             reasons = {
                 190: "Instagram connection expired or invalid. Renew the token privately.",
                 10: "Meta denied access. Check Business Discovery permissions.",
                 200: "Meta denied access. Check Business Discovery permissions.",
-                4: "Meta rate limit reached. Retry later.",
-                17: "Meta rate limit reached. Retry later.",
             }
             if error in reasons:
                 raise ValueError(reasons[error]) from None
@@ -308,21 +334,44 @@ def check_instagram():
     return 0
 
 
-def instagram(url, code, handle, notes, smart=False):
+class InstagramBatch:
+    """Ephemeral cache for one invocation. Never serialize signed URLs."""
+
+    def __init__(self):
+        self.account = None
+        self.owner = None
+        self.pages = OrderedDict()
+
+    def page(self, root, query, headers):
+        if query not in self.pages:
+            self.pages[query] = fetch(root, {"fields": query}, headers)
+            if len(self.pages) > 16:
+                self.pages.popitem(last=False)
+        return self.pages[query]
+
+
+def instagram(url, code, handle, notes, smart=False, batch=None):
     token = credential("instagram")
     if not token:
         raise ValueError("Instagram API token required. Run --setup instagram privately.")
-    account = connected_account(token)
+    batch = batch or InstagramBatch()
+    batch.account = batch.account or connected_account(token)
+    account = batch.account
     if handle and not re.fullmatch(r"[A-Za-z0-9_.]{1,30}", handle):
         raise ValueError("Provide a valid Instagram account name.")
     root = GRAPH + account
     headers = {"Authorization": "Bearer " + token}
-    fields = "id,permalink,username,caption,timestamp,like_count,comments_count,media_type,media_url,children{media_type,media_url}"
+    fields = "id,permalink,username,caption,timestamp,like_count,comments_count,media_type,media_url,thumbnail_url,children{media_type,media_url,thumbnail_url}"
     if smart:
-        owner = fetch(root, {"fields": "username"}, headers).get("username")
+        batch.owner = batch.owner or fetch(root, {"fields": "username"}, headers).get("username")
+        owner = batch.owner
         if not owner:
             raise ValueError("Instagram profile unavailable. Run --check-instagram.")
         if not handle:
+            if quota.cooling_down("creator-lookup"):
+                raise quota.Paused(
+                    "Instagram author lookup paused. Try again later or supply the creator handle."
+                )
             try:
                 handle = post_author(url, code)
             except (ValueError, OSError):
@@ -330,6 +379,7 @@ def instagram(url, code, handle, notes, smart=False):
         if handle and owner.lower() == handle.lower():
             handle = None
     cursor = ""
+    visited = set()
     for _ in range(16):
         page = "media.limit(25)"
         if cursor:
@@ -339,7 +389,7 @@ def instagram(url, code, handle, notes, smart=False):
         query = "username,followers_count," + page + "{" + fields + "}"
         if handle:
             query = "business_discovery.username(" + handle + "){" + query + "}"
-        profile = fetch(root, {"fields": query}, headers)
+        profile = batch.page(root, query, headers)
         if handle:
             profile = profile.get("business_discovery") or {}
         media = profile.get("media") or {}
@@ -368,8 +418,13 @@ def instagram(url, code, handle, notes, smart=False):
             return meta, parts
         paging = media.get("paging", {})
         cursor = paging.get("cursors", {}).get("after")
-        if not cursor or not paging.get("next"):
+        if not cursor:
             break
+        if cursor in visited:
+            raise ValueError("Instagram repeated a page cursor. Search stopped before completion.")
+        visited.add(cursor)
+    else:
+        raise ValueError("Reached the 16-page search limit. Older posts may remain.")
     raise ValueError(
         "Post absent from the accessible pages. Check the handle and account eligibility."
     )

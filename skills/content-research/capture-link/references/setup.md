@@ -66,7 +66,7 @@ For an explicit connection request, give **one action per message**. Stop when t
 7. The agent runs `--check-instagram` again. One linked account is discovered automatically. If several accounts are available, have the user run `GET me/accounts?fields=name,instagram_business_account` in Explorer privately. Use the nested Instagram ID for the intended Page with `--setup account`. Never use the Page ID. If no profile appears, verify Page access and the account link before trying another token.
 8. Test one supplied post in a fresh destination. Distinguish a successful connection from access to a specific Reel. An absent post or unavailable video on a working connection is a content gap. Do not repeat setup for it.
 
-The local search stops after 16 pages of 25 posts. [Meta rate limits](https://developers.facebook.com/docs/graph-api/overview/rate-limiting/) vary. No automatic token renewal. If an environment setting overrides a saved value, change it privately.
+The local search stops after 16 pages of 25 posts. Read the [local safety caps](options.md#usage-limits) before a large batch. [Meta rate limits](https://developers.facebook.com/docs/graph-api/overview/rate-limiting/) vary. No automatic token renewal. If an environment setting overrides a saved value, change it privately.
 
 ## Data lifecycle
 
