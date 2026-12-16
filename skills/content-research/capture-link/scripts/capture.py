@@ -109,19 +109,102 @@ def check(folder, url):
     return item
 
 
+def review_lines(folder, item, records, *, legacy=False):
+    """Use the same sample order as the contact sheet renderer."""
+    files = item["visual_files"]
+    if not files or not isinstance(records, list) or not records:
+        raise ValueError("Supply a nonempty list of observations for saved samples.")
+    sampling = read(folder / "sampling.json")
+    media, sheets = sampling["media"], sampling["sheets"]
+    groups = [files[i : i + visuals.SHEET_SIZE] for i in range(0, len(files), visuals.SHEET_SIZE)]
+    if (
+        len(groups) != len(sheets)
+        or len(set(sheets)) != len(sheets)
+        or [name for part in media for name in part["files"]] != files
+        or len(set(files)) != len(files)
+        or any(Path(f).name != f or not (folder / "visuals" / f).is_file() for f in sheets + files)
+    ):
+        raise ValueError("Sample list or contact sheets incomplete.")
+    times = {}
+    for part in media:
+        for frame in part.get("frames", []):
+            prefix = "~" if part["type"] == "storyboard" else ""
+            times[frame["file"]] = prefix + visuals.clock(frame["time"])
+    lines = ["# Visual observations", "", "Only cited samples were examined.", ""]
+    if not legacy:
+        if "storyboard" in item.get("visual_types", []):
+            lines += ["Storyboard times are approximate. Samples can miss changes.", ""]
+        if "cover" in item.get("visual_types", []):
+            lines += ["A cover is a still image. It cannot establish motion or audio.", ""]
+        lines += [" · ".join(f"[{sheet}](visuals/{sheet})" for sheet in sheets), ""]
+    cited = set()
+    for r in records:
+        if not isinstance(r, dict) or not all(isinstance(v, str) for v in r.values()):
+            raise ValueError("Each observation needs text fields.")
+        name = r.get("file")
+        text = r.get("observed", "").strip().casefold().strip(".! ")
+        if (
+            name not in files
+            or not text
+            or text
+            in {"pending", "reviewed", "done", "n/a", "unknown", "todo", "inspection pending"}
+        ):
+            raise ValueError("Cite an existing sample and describe what is visible.")
+        cited.add(name)
+        label = name if legacy or name not in times else f"{times[name]} · {name}"
+        lines += [f"## [{label}](visuals/{name})", "", r["observed"], ""]
+        for key, label in (
+            ("speech", "Narration"),
+            ("extra", "What the image adds"),
+            ("uncertain", "Unclear"),
+        ):
+            if r.get(key):
+                lines += [label + " — " + r[key], ""]
+    missing = [sheet for sheet, group in zip(sheets, groups) if cited.isdisjoint(group)]
+    missing += [
+        f"media {part.get('index', i)}"
+        for i, part in enumerate(media, 1)
+        if part["files"] and cited.isdisjoint(part["files"])
+    ]
+    if missing:
+        raise ValueError("Missing observations for " + ", ".join(missing))
+    return "\n".join(lines).replace("\r\n", "\n").replace("\r", "\n").rstrip()
+
+
+def review_issue(folder, item):
+    if not item["visual_files"]:
+        return None
+    if not (folder / "observations.json").is_file():
+        return "No observations saved."
+    try:
+        records = read(folder / "observations.json")
+        details = (folder / "visual-details.md").read_text("utf8").rstrip()
+        if details != review_lines(folder, item, records) and details != review_lines(
+            folder, item, records, legacy=True
+        ):
+            return "Visual report does not match saved observations."
+    except (OSError, KeyError, TypeError, AttributeError, ValueError) as exc:
+        return str(exc) if type(exc) is ValueError else "Invalid visual review files."
+    return None
+
+
+def review_status(folder, item):
+    if not item["visual_files"]:
+        return "unavailable"
+    if review_issue(folder, item):
+        return "inspection pending"
+    return "cover only · notes recorded" if item["visual_types"] == ["cover"] else "notes recorded"
+
+
 def report(folder, item):
-    seen = (folder / "observations.json").is_file()
+    item["visual_status"] = review_status(folder, item)
+    seen = item["visual_status"].endswith("notes recorded")
     status = "reviewed" if seen else "review pending"
     if item["notes"] or not item["visual_files"]:
         status = "partial"
     if not item["visual_files"] and not item["transcript_source"]:
         status = "metadata only"
     item["status"] = status
-    item["visual_status"] = (
-        ("notes recorded" if seen else "inspection pending")
-        if item["visual_files"]
-        else "unavailable"
-    )
     write(folder / "metadata.json", item)
     lines = [
         "# " + escape(item["title"] or item["id"]),
@@ -200,21 +283,25 @@ def index(root):
             row["visuals"] = ", ".join(data.get("visual_types", [])) or (
                 "samples" if data.get("visual_files") else "—"
             )
+            row["visual_status"] = review_status(file.parent, data)
+            if row["status"] == "reviewed" and row["visual_status"] == "inspection pending":
+                row["status"] = "review pending"
             row["path"] = file.parent.relative_to(root).as_posix() + "/README.md"
             entries.append(row)
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, AttributeError, KeyError, TypeError):
             continue
     write(root / "library.json", entries)
     lines = [
         "# Source library",
         "",
-        "| Source | Channel | Transcript | Visuals | Status |",
-        "|---|---|---|---|---|",
+        "| Source | Channel | Transcript | Visuals | Visual review | Status |",
+        "|---|---|---|---|---|---|",
     ]
     for row in entries:
+        details = quote(row["path"].removesuffix("README.md") + "visual-details.md")
         name = escape(row["title"] or row["id"])
         lines.append(
-            f"| [{name}]({quote(row['path'])}) | {escape(row['channel'] or '—')} | {escape(row['transcript'])} | {escape(row['visuals'])} | {escape(row['status'])} |"
+            f"| [{name}]({quote(row['path'])}) | {escape(row['channel'] or '—')} | {escape(row['transcript'])} | {escape(row['visuals'])} | [{row['visual_status']}]({details}) | {escape(row['status'])} |"
         )
     write(root / "Library.md", "\n".join(lines))
 
@@ -266,7 +353,14 @@ def process_media(folder, item, a, parts, rows, video):
             for i, part in enumerate(parts, 1):
                 try:
                     media.append((i, api.media_file(part, Path(temp), i)))
+                except quota.Paused:
+                    raise
                 except Exception:
+                    reason = (
+                        "Media download failed"
+                        if part.get("media_url")
+                        else "Meta returned no media URL"
+                    )
                     thumb = part.get("thumbnail_url")
                     if thumb and part.get("media_type") == "VIDEO":
                         try:
@@ -276,12 +370,12 @@ def process_media(folder, item, a, parts, rows, video):
                             media.append((i, cover))
                             covers.add(i)
                             notes.append(
-                                f"Media {i}: Meta supplied a cover only. Video, audio and motion unverified."
+                                f"Media {i}: {reason}. Saved cover only. Video, audio and motion unverified."
                             )
                             continue
                         except (ValueError, OSError):
                             pass
-                    notes.append(f"Media {i} unavailable. Its place is reserved.")
+                    notes.append(f"Media {i}: {reason}. Its place is reserved.")
         if not media and video:
             try:
                 result = previews.storyboard(video, folder / "visuals", rows)
@@ -408,23 +502,9 @@ def build(folder, link, a, signature, source):
 
 def finish(folder, item, observations):
     records = read(Path(observations))
-    if not isinstance(records, list) or not records:
-        raise ValueError("Supply a nonempty list of visual notes.")
-    lines = ["# Visual observations", "", "Only cited samples were examined.", ""]
-    for r in records:
-        name = r["file"]
-        if name not in item["visual_files"] or not r["observed"].strip():
-            raise ValueError("Each note needs an existing sample and a visible observation.")
-        lines += [f"## [{name}](visuals/{name})", "", r["observed"], ""]
-        for key, label in (
-            ("speech", "Narration"),
-            ("extra", "What the image adds"),
-            ("uncertain", "Unclear"),
-        ):
-            if r.get(key):
-                lines += [label + " — " + r[key], ""]
+    details = review_lines(folder, item, records)
     write(folder / "observations.json", records)
-    write(folder / "visual-details.md", "\n".join(lines))
+    write(folder / "visual-details.md", details)
     report(folder, item)
 
 
@@ -490,6 +570,25 @@ def recover_track(stage, folder, item, a):
     return True
 
 
+def publish(root, name, folder, previous, stage, target):
+    if previous.exists():
+        raise ValueError("Resolve a prior interrupted update first.")
+    if folder.exists():
+        archive = root / ".history" / name
+        if archive.resolve() != archive:
+            raise ValueError("Invalid history path.")
+        archive.mkdir(parents=True, exist_ok=True)
+        folder.rename(previous)
+    try:
+        stage.rename(target)
+    except Exception:
+        if previous.exists():
+            previous.rename(folder)
+        raise
+    if previous.exists():
+        previous.rename(archive / now().strftime("%Y%m%dT%H%M%S%f"))
+
+
 def capture(root, link, a):
     platform, code, url = link
     if not (a.verify or a.finish):
@@ -522,10 +621,20 @@ def capture(root, link, a):
         if a.finish:
             if item.get("provider") not in ("YouTube Data API", "Instagram Graph API"):
                 raise ValueError("Run API capture before adding visual observations.")
-            finish(folder, item, a.finish)
-        return ("review saved" if a.finish else "verified"), folder
+            with tempfile.TemporaryDirectory(prefix=".review-", dir=root) as temp:
+                stage = Path(temp).resolve() / "source"
+                shutil.copytree(folder, stage)
+                finish(stage, item, a.finish)
+                updated = check(stage, url)
+                issue = review_issue(stage, updated)
+                if issue:
+                    raise ValueError(issue)
+                check(folder, url)
+                publish(root, name, folder, previous, stage, folder)
+        return ("review saved" if a.finish else "files checked"), folder
     signature = input_signature(a)
     recover = False
+    retry_video = False
     if folder.exists() and not a.refresh:
         item = check(folder, url)
         if now() - datetime.fromisoformat(item["captured_at"]) >= timedelta(days=30):
@@ -538,8 +647,19 @@ def capture(root, link, a):
             and item["status"] == "metadata only"
             and any(p.get("thumbnail_url") or p.get("media_url") for p in parts)
         )
+        retry_video = (
+            platform == "instagram"
+            and (a.smart or a.instagram_media)
+            and not (a.media or a.transcript or item["transcript_source"])
+            and item.get("visual_types") == ["cover"]
+            and item.get("format") == "VIDEO"
+            and len(parts) == 1
+            and parts[0].get("media_type") == "VIDEO"
+            and bool(parts[0].get("media_url"))
+        )
         upgrade = (
-            can_fill
+            retry_video
+            or can_fill
             or item.get("provider") != data["provider"]
             or (
                 a.smart
@@ -585,12 +705,12 @@ def capture(root, link, a):
         else:
             build(stage, link, a, signature, (data, parts, notes))
         new = check(stage, url)
+        if retry_video and "video" not in new["visual_types"]:
+            return "video unavailable, kept existing cover and notes", folder
         target = named_path(group, new, name)
         if target.is_symlink() or (target != folder and target.exists()):
             raise ValueError("Title folder already exists. Original preserved.")
         if folder.exists():
-            if previous.exists():
-                raise ValueError("Resolve a prior interrupted refresh first.")
             old = read(folder / "metadata.json")
             if (
                 (old.get("provider") and not new.get("provider"))
@@ -603,19 +723,7 @@ def capture(root, link, a):
                 or ("video" in old.get("visual_types", []) and "video" not in new["visual_types"])
             ):
                 raise ValueError("Refresh lost source material. Kept existing capture.")
-            archive = root / ".history" / name
-            if archive.resolve() != archive:
-                raise ValueError("Invalid history path.")
-            archive.mkdir(parents=True, exist_ok=True)
-            folder.rename(previous)
-        try:
-            stage.rename(target)
-        except Exception:
-            if previous.exists():
-                previous.rename(folder)
-            raise
-        if previous.exists():
-            previous.rename(archive / now().strftime("%Y%m%dT%H%M%S%f"))
+        publish(root, name, folder, previous, stage, target)
     return ("recovered transcript" if recover else "saved"), target
 
 
@@ -746,6 +854,27 @@ def main(args=None):
         if not unique:
             raise ValueError("No supported links selected.")
         return 0
+    reviews = {"recorded": 0, "pending": 0, "unavailable": 0, "covers": 0}
+
+    def tally(folder, item):
+        if item.get("visual_types") == ["cover"]:
+            reviews["covers"] += 1
+        issue = review_issue(folder, item)
+        if issue:
+            reviews["pending"] += 1
+            print(
+                "  Visual review pending:",
+                issue,
+                "Inspect samples and run --finish for",
+                item["url"],
+            )
+        elif item["visual_files"]:
+            reviews["recorded"] += 1
+            print("  Visual notes saved:", ", ".join(item["visual_types"]))
+        else:
+            reviews["unavailable"] += 1
+            print("  No visual samples available.")
+
     failures = partial = skipped = saved = pending = 0
     initial_handle = a.handle
     seen = set()
@@ -775,7 +904,8 @@ def main(args=None):
                     "YouTube Data API",
                     "Instagram Graph API",
                 ) and now() - datetime.fromisoformat(checked["captured_at"]) < timedelta(days=30):
-                    print(n, "already completed", link[1])
+                    print(n, "already completed API capture", link[1])
+                    tally(old, checked)
                     saved += 1
                     partial += int(checked["status"] not in ("reviewed", "review pending"))
                     continue
@@ -801,6 +931,7 @@ def main(args=None):
             print(n, result, item["status"], folder, flush=True)
             if item["status"] not in ("reviewed", "review pending"):
                 partial += 1
+            tally(folder, item)
             for note in item["notes"]:
                 print("  -", note)
         except quota.Paused as exc:
@@ -825,7 +956,18 @@ def main(args=None):
     print(
         f"{len(a.links)} inputs, {len(seen)} unique supported links, {skipped} skipped, {partial} limited, {failures} failed."
     )
-    return 4 if pending else 1 if failures else 3 if partial and not a.verify else 0
+    print(
+        "Visual reviews: {recorded} recorded, {pending} pending, {unavailable} unavailable.".format(
+            **reviews
+        )
+    )
+    if reviews["covers"]:
+        print(f"Cover only, no video or audio: {reviews['covers']}.")
+    if pending or failures:
+        return 4 if pending else 1
+    if reviews["pending"]:
+        return 5
+    return 3 if partial and not a.verify else 0
 
 
 if __name__ == "__main__":

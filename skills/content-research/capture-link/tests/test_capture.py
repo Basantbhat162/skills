@@ -209,8 +209,16 @@ class Library(unittest.TestCase):
         data["visual_files"] = ["test.jpg"]
         (folder / "visuals").mkdir()
         (folder / "visuals/test.jpg").write_bytes(b"unchanged")
-        (folder / "observations.json").write_text("[]")
-        capture.report(folder, data)
+        data["visual_types"] = ["storyboard"]
+        (folder / "visuals/sheet-01.jpg").write_bytes(b"sheet")
+        capture.write(
+            folder / "sampling.json",
+            {"sheets": ["sheet-01.jpg"], "media": [{"type": "storyboard", "files": ["test.jpg"]}]},
+        )
+        obs = self.root / "notes.json"
+        records = [{"file": "test.jpg", "observed": "A white title on a dark background."}]
+        capture.write(obs, records)
+        capture.finish(folder, data, obs)
         import hashlib
 
         legacy = (
@@ -238,7 +246,7 @@ class Library(unittest.TestCase):
             lookup.assert_called_once()
         self.assertEqual(self.folder(), folder)
         self.assertEqual((folder / "visuals/test.jpg").read_bytes(), b"unchanged")
-        self.assertEqual((folder / "observations.json").read_text(), "[]")
+        self.assertEqual(capture.read(folder / "observations.json"), records)
         self.assertIn("नमस्ते", (folder / "transcript.md").read_text("utf8"))
         self.run_capture(YT, "--verify", exit=0)
 
@@ -430,12 +438,41 @@ class Library(unittest.TestCase):
             }
 
         self.fetch.side_effect = stub
-        self.run_capture(IG, "--instagram-media")
+        self.run_capture(IG, "--instagram-media", exit=5)
         data = capture.read(self.folder() / "metadata.json")
         self.assertEqual(data["visual_types"], ["cover"])
         self.assertFalse(data["transcript_source"])
         self.assertNotIn("secret", json.dumps(data))
-        self.run_capture(IG, "--verify", exit=0)
+        self.assertIn("no media URL", data["notes"][0])
+        self.run_capture(IG, "--verify", exit=5)
+        obs = self.root / "observations.json"
+        capture.write(obs, [{"file": "cover-001.jpg", "observed": "A blue cover."}])
+        self.run_capture(IG, "--finish", obs)
+        self.assertIn("cover only", (self.library / "Library.md").read_text("utf8"))
+        self.assertIn("Cover only, no video or audio: 1", self.run_capture(IG, "--verify", exit=0))
+        part = {"media_type": "VIDEO", "media_url": "https://img.cdninstagram.com/v"}
+        source = ({"provider": "Instagram Graph API", "format": "VIDEO"}, [part])
+        with patch.object(providers, "instagram", return_value=source):
+            with patch.object(providers, "media_file", side_effect=ValueError("expired")):
+                self.assertIn("kept existing cover", self.run_capture(IG, "--smart"))
+            self.run_capture(IG, "--verify", exit=0)
+
+            def sample(source, folder, *args):
+                folder.mkdir()
+                Image.new("RGB", (40, 40), "green").save(folder / "frame.jpg")
+                return {"files": ["frame.jpg"], "type": "video"}
+
+            with (
+                patch.object(
+                    providers, "media_file", return_value=self.folder() / "visuals/cover-001.jpg"
+                ),
+                patch.object(visuals, "sample", side_effect=sample),
+            ):
+                self.run_capture(IG, "--smart", exit=5)
+            self.assertEqual(
+                capture.read(self.folder() / "metadata.json")["visual_types"], ["video"]
+            )
+            self.run_capture(IG, "--verify", exit=5)
 
     def test_200_instagram_calls_resume_and_isolate(self):
         import re
@@ -611,8 +648,8 @@ class Library(unittest.TestCase):
             path = self.root / f"{i}.png"
             Image.new("RGB", (100, 200), c).save(path)
             args += ["--media", path]
-        self.run_capture(*args, exit=0)
-        self.assertIn("reused", self.run_capture(*args, exit=0))
+        self.run_capture(*args, exit=5)
+        self.assertIn("reused", self.run_capture(*args, exit=5))
         folder = self.folder()
         self.assertEqual(
             capture.read(folder / "metadata.json")["visual_files"],
@@ -622,9 +659,74 @@ class Library(unittest.TestCase):
         capture.write(obs, [{"file": "absent.jpg", "observed": "Unseen"}])
         self.run_capture(IG, "--finish", obs, exit=1)
         capture.write(obs, [{"file": "slide-001.jpg", "observed": "A red slide."}])
+        self.assertIn("media 2, media 3", self.run_capture(IG, "--finish", obs, exit=1))
+        self.run_capture(IG, "--verify", exit=5)
+        records = [
+            {"file": f"slide-{i:03}.jpg", "observed": f"A {color} slide."}
+            for i, color in enumerate(("red", "green", "blue"), 1)
+        ]
+        capture.write(obs, records)
         self.run_capture(IG, "--finish", obs, exit=0)
         self.run_capture(IG, "--verify", exit=0)
+        capture.write(obs, records[:1])
+        self.run_capture(IG, "--finish", obs, exit=1)
+        self.assertEqual(capture.read(folder / "observations.json"), records)
+        self.run_capture(IG, "--verify", exit=0)
         self.assertIn("red slide", (folder / "visual-details.md").read_text(encoding="utf8"))
+
+    @unittest.skipUnless(PIL, "needs Pillow")
+    def test_partial_storyboard_needs_saved_notes_per_sheet(self):
+        from PIL import Image
+
+        def storyboard(video, folder, rows):
+            folder.mkdir()
+            files = [f"frame-{n}.jpg" for n in range(13)]
+            for n, name in enumerate(files):
+                Image.new("RGB", (40, 40), (0, n * 20, 0)).save(folder / name)
+            return {
+                "files": files,
+                "type": "storyboard",
+                "missed": 0,
+                "frames": [{"file": name, "time": i} for i, name in enumerate(files)],
+            }
+
+        with (
+            patch.object(previews, "inspect_video", return_value={"id": "example"}),
+            patch.object(previews, "track", side_effect=ValueError("No usable caption")),
+            patch.object(previews, "storyboard", side_effect=storyboard),
+        ):
+            self.run_capture(YT, "--smart", exit=5)
+        folder = self.folder()
+        self.run_capture(IG)
+        self.fetch.reset_mock()
+        out = self.run_capture(YT, IG, "--verify", exit=5)
+        self.assertIn("0 recorded, 1 pending, 1 unavailable", out)
+        self.assertIn("inspection pending", (self.library / "Library.md").read_text("utf8"))
+        obs = self.root / "notes.json"
+        records = [
+            {"file": "frame-0.jpg", "observed": "The screen is black."},
+            {"file": "frame-12.jpg", "observed": "绿色的背景"},
+        ]
+        for invalid in [
+            [],
+            records[:1],
+            [records[0], {"file": "frame-12.jpg", "observed": "pending"}],
+        ]:
+            capture.write(obs, invalid)
+            self.run_capture(YT, "--finish", obs, exit=1)
+        capture.write(obs, records)
+        with patch.object(capture, "finish", side_effect=OSError("interrupted")):
+            self.run_capture(YT, "--finish", obs, exit=1)
+        self.run_capture(YT, "--verify", exit=5)
+        self.run_capture(YT, "--finish", obs)
+        self.assertIn("1 recorded, 0 pending", self.run_capture(YT, "--verify", exit=0))
+        self.fetch.assert_not_called()
+        report = folder / "visual-details.md"
+        self.assertIn("~00:00:12", report.read_text("utf8"))
+        report.write_text("Inspection pending.")
+        self.run_capture(YT, "--verify", exit=1)
+        capture.report(folder, capture.read(folder / "metadata.json"))
+        self.assertIn("does not match", self.run_capture(YT, "--verify", exit=5))
 
     @unittest.skipUnless(PIL and AV, "needs Pillow and PyAV")
     def test_silent_scene(self):
@@ -639,7 +741,7 @@ class Library(unittest.TestCase):
                 image = Image.new("RGB", (160, 120), "red" if 20 <= i < 25 else "blue")
                 container.mux(stream.encode(av.VideoFrame.from_image(image)))
             container.mux(stream.encode())
-        self.run_capture(YT, "--media", path)
+        self.run_capture(YT, "--media", path, exit=5)
         samples = capture.read(self.folder() / "sampling.json")["media"][0]["frames"]
         self.assertTrue(any(4 <= s["time"] < 5 for s in samples))
         self.assertLess(len(samples), 10)

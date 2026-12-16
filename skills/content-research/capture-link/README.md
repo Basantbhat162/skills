@@ -68,6 +68,7 @@ Sources/
       resources.md
       transcript.md        when available
       visuals/             sheets, samples or slides
+      observations.json    cited notes after review
       visual-details.md
       sampling.json
       verification.json
@@ -75,7 +76,7 @@ Sources/
     Caption or creator — POST_ID/
 ```
 
-The agent inspects both transcript cues and silent visual changes. It cites actual files and reports missing evidence. Request comparison or independent fact-checking when needed. Store the library privately. Check the [retention guidance](references/setup.md#data-lifecycle) when using API data.
+Open **Library.md** and follow the Visual review column to the cited notes. Verification flags missing reviews even when a source is partial. Each sheet and sampled media item needs a citation. A Reel cover shows one image. A later smart capture checks whether Meta now supplies the video, keeping the original cover and notes if the video is still unavailable. Request comparison or independent fact-checking when needed. Store the library privately. Check the [retention guidance](references/setup.md#data-lifecycle) when using API data.
 
 ## Verification
 

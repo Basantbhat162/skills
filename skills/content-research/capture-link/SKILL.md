@@ -21,18 +21,21 @@ python -B "<skill>/scripts/capture.py" --smart "<url1>" "<url2>"
 
 - Each source must match its platform API. Previously completed entries in a paused batch are verified locally on resume. Smart capture supplements confirmed YouTube videos with permitted caption and storyboard samples. Instagram uses a matching post page to identify the creator after authentication, then requires Meta to return the exact post. Never save a bookmark as a capture.
 - Continue with connected platforms. Explain any missing connection once after the batch. Guide [setup](references/setup.md) one step at a time. For Instagram run `--check-instagram` first. An unavailable item on a working connection does not require repeating setup.
-- Preserve original languages unless asked otherwise. Use [options](references/options.md) for authorized attachments, caption access and refresh. Never bypass access controls or fetch full YouTube videos. Exit 3 indicates limited evidence, exit 1 indicates failures. Inspect individual results.
+- Preserve original languages unless asked otherwise. Use [options](references/options.md) for authorized attachments, caption access and refresh. Never bypass access controls or fetch full YouTube videos. Exit 5 means visual work remains. Exit 3 means limited evidence. Exit 1 means some links failed. Always check individual results, including when a batch pauses.
 
 ## Large batches and pauses
 
 - Keep one batch together. For 20+ links, use `--list` internally and run the same command with `--estimate` first. Tell the user in one sentence if multiple windows may be needed, then proceed. The estimate is local. See [limits](references/options.md#usage-limits).
 - Exit 4 means work is pending. Report the affected service, pending count and earliest local recheck. Continue the other platform. Never loop, split the workload to evade a pause or rotate credentials. On “continue”, use the same links, flags and destination after the pause. The checkpoint skips completed links. Verify only successful captures. A public caption cooldown leaves metadata and storyboard collection available.
-- If Meta supplies only a thumbnail, identify it as a cover. Do not count it as a Reel, transcript or evidence of motion. Separate missing video from missing metadata.
+- If Meta supplies only a thumbnail, identify it as a cover. Do not count it as a Reel, transcript or evidence of motion. Separate missing video from missing metadata. A later smart run can upgrade a standalone cover when Meta supplies the video. Never loop to force availability.
 
 ## Verify and report
 
-- If nothing matched, report the failures and stop. Otherwise read `Library.md`, the relevant source records, transcripts and sampling records. Review available samples using [visual review](references/visual-review.md), even on partial results. Inspect images directly from disk. Label storyboard times as approximate. Never claim to have viewed unseen footage.
-- Run `--verify` for the successfully captured links in the same destination. Verification checks files and identity. Report API matches, transcripts, sampled videos, slides and unresolved links separately. Report whether the agent actually inspected samples. Give the index link and only the most useful next step.
+1. Read the library and each matched source’s transcript, sampling record and saved notes. For **every pending source**, including partial or reused captures, follow [visual review](references/visual-review.md). Open every sheet from disk. Cite a visible detail from at least one sample on each sheet and from every sampled clip, slide or cover. Mark storyboard times as approximate.
+2. Save the complete note list in temporary JSON outside the source. Run `--finish "<notes.json>" "<url>"` once per pending source in the same destination. Keep earlier valid observations. For a review-only retry, use the local files directly. No recapture or setup is needed.
+3. Run `--verify` with all matched URLs in the same destination. **Exit 5 means incomplete.** Finish the listed reviews and verify again. If you cannot inspect images, leave the reviews pending and report the count. Never claim a review based on files, thumbnails or an exit code alone.
+4. Link the index. Separate API matches, transcripts, sampled videos, stills, covers, pending reviews and failures. State which samples you actually inspected. Report unavailable media even when verification passes. If nothing matched, report the failures and stop.
+
 - When retrying, use a fresh destination for a clean test. Otherwise run `--smart` in the same destination. It renames verified ID-only folders and retries missing YouTube captions while preserving visual reviews. Pause only caption downloads on a caption rate limit and report the gap. Never loop. Use `--refresh` for a requested replacement with all original inputs. Keep user data private.
 
 ## On request only

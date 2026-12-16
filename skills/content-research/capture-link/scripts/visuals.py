@@ -6,6 +6,8 @@ import math
 import re
 from functools import lru_cache
 
+SHEET_SIZE = 12
+
 
 def clock(t):
     n = int(t)
@@ -109,10 +111,10 @@ def sheets(folder, paths):
     from PIL import Image, ImageDraw
 
     names = []
-    for start in range(0, len(paths), 12):
+    for start in range(0, len(paths), SHEET_SIZE):
         sheet = Image.new("RGB", (960, 4 * 210), "#18212c")
         draw = ImageDraw.Draw(sheet)
-        for slot, path in enumerate(paths[start : start + 12]):
+        for slot, path in enumerate(paths[start : start + SHEET_SIZE]):
             x, y = slot % 3 * 320, slot // 3 * 210
             with Image.open(path) as im:
                 im.thumbnail((316, 182))
