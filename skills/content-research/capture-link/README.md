@@ -2,7 +2,7 @@
 
 Save a batch of YouTube and Instagram links in one local folder. Review the transcript alongside the moments where the screen adds information. The skill runs from the terminal without opening browser tabs. Each platform requires its own API connection.
 
-[Install](#install) · [Setup and limits](references/setup.md) · [Capture options](references/options.md) · [Visual review](references/visual-review.md)
+[Install](#install) · [Setup and limits](references/setup.md) · [Capture options](references/options.md) · [Visual review](references/visual-review.md) · [Troubleshooting](references/troubleshooting.md) · [Changes](CHANGELOG.md)
 
 ## Install
 
@@ -25,6 +25,20 @@ The copy option keeps the files in your project even if the installer’s tempor
 ```
 
 Use `$capture-link` in Codex or simply ask the agent to save a batch of sources. Use `setup` or `status` after the skill name for help. A browser-only chat without file and command access cannot run this package.
+
+## What you get
+
+Open **Sources/Library.md**. Follow a timeline to see what was visible beside the closest spoken line. Each image opens directly. A gap means the skill found no nearby cue. Preview timestamps are approximate.
+
+| Ask your agent | Result |
+| --- | --- |
+| Save these links | Capture each matched source and review its samples |
+| Check my library | Verify local records and list missing reviews |
+| Upgrade my existing library | Add timelines to older verified API captures without refetching |
+| Make my library searchable | Build an offline HTML file you can open yourself |
+| Continue the paused batch | Resume the same list after the quota window |
+
+Search by creator, title, ID or tools identified during review. Filter by platform, creator, language, coverage or review status. A cover cannot establish what happened in a Reel. A sample cannot establish what happened between frames.
 
 ## Connect once
 
@@ -60,13 +74,18 @@ Open `Sources/Library.md` in the folder where you started. Search by title or ch
 Sources/
   Library.md
   library.json
+  Last-capture.md      failures and paused links
+  Library.html         on request
   YouTube/
     Video title — VIDEO_ID/
       README.md
       metadata.json
       description.md
       resources.md
+      timeline.md          images alongside nearby spoken lines
       transcript.md        when available
+      reading.md           spoken cues grouped into paragraphs
+      transcript-001.md    per clip for local speech recognition
       visuals/             sheets, samples or slides
       observations.json    cited notes after review
       visual-details.md
@@ -80,4 +99,4 @@ Open **Library.md** and follow the Visual review column to the cited notes. Veri
 
 ## Verification
 
-From this folder run `python -B tests/test_capture.py`. Tests use synthetic data and mock platform responses. Install Pillow and PyAV to include image and video checks. No platform credentials are required.
+Check an installation offline with `python -B scripts/capture.py --self-test`. From this folder run `python -B tests/test_capture.py`. Tests use synthetic data and mock platform responses. Install Pillow and PyAV to include image and video checks. No platform credentials are required.

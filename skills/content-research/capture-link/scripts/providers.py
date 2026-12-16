@@ -361,7 +361,7 @@ def instagram(url, code, handle, notes, smart=False, batch=None):
         raise ValueError("Provide a valid Instagram account name.")
     root = GRAPH + account
     headers = {"Authorization": "Bearer " + token}
-    fields = "id,permalink,username,caption,timestamp,like_count,comments_count,media_type,media_url,thumbnail_url,children{media_type,media_url,thumbnail_url}"
+    fields = "id,permalink,username,caption,timestamp,like_count,comments_count,media_type,media_url,thumbnail_url,children{id,media_type,media_url,thumbnail_url}"
     if smart:
         batch.owner = batch.owner or fetch(root, {"fields": "username"}, headers).get("username")
         owner = batch.owner

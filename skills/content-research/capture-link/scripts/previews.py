@@ -4,7 +4,6 @@ import io
 import json
 import math
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -135,24 +134,16 @@ def storyboard(data, folder, rows):
     count = min(round(duration * board["fps"]), len(board["fragments"]) * per)
     if count <= 0 or duration <= 0 or width * height * per > 16000000:
         raise ValueError("Invalid preview grid.")
-    cues = [
-        t
-        for t, line in rows
-        if re.search(
-            r"\b(show|look|click|watch|demo|example|result|screen|before|after|step|compare)\b",
-            line,
-            re.I,
-        )
-    ]
-    if not cues:
-        # Use pauses and speech onsets regardless of script or vocabulary.
-        cues = [t for i, (t, _) in enumerate(rows) if not i or t - rows[i - 1][0] > 4]
+    cues = visuals.moments(rows)
     cues.extend(c["start_time"] for c in data.get("chapters") or [])
     targets = sorted({int(t / duration * count) for t in cues if 0 <= t < duration})
     targets = targets[:: max(1, math.ceil(len(targets) / 8))]
     # Limit network use even for multi-hour videos. Check silent changes within each sheet.
     overview = {round(i * (count - 1) / 9) for i in range(10)}
     pages = sorted({i // per for i in overview.union(targets)})
+    previous_tiles = {i - 1 for i in targets if i}
+    next_tiles = {i + 1 for i in targets if i + 1 < count}
+    selected = []
     folder.mkdir(exist_ok=True)
     frames, previous, missed = [], None, 0
     for page in pages:
@@ -183,21 +174,47 @@ def storyboard(data, folder, rows):
             )
             previous = small
             reason = (
-                "speech/chapters" if i in targets else "overview" if i in overview else "change"
+                "speech/chapters"
+                if i in targets
+                else "after"
+                if i in next_tiles
+                else "before"
+                if i in previous_tiles
+                else "overview"
+                if i in overview
+                else "change"
             )
             if change < 4 and reason == "change":
                 continue
             candidates.append(
                 (
-                    change + {"speech/chapters": 300, "overview": 60, "change": 0}[reason],
+                    change
+                    + {
+                        "speech/chapters": 300,
+                        "after": 110,
+                        "before": 90,
+                        "overview": 60,
+                        "change": 0,
+                    }[reason],
                     i,
                     tile,
                     reason,
                 )
             )
-        for _, i, tile, reason in sorted(candidates, reverse=True)[
-            : max(3, min(10, 30 // len(pages)))
-        ]:
+        keep = max(3, min(10, 30 // len(pages)))
+        keep += min(3, sum(x[0] > 90 for x in candidates) // 4)
+        kept = 0
+        for _, i, tile, reason in sorted(candidates, reverse=True):
+            if kept >= keep:
+                break
+            signature = tile.resize((32, 18))
+            if len(selected) >= 2 and any(
+                sum(ImageStat.Stat(ImageChops.difference(signature, old)).mean) / 3 < 2
+                for old in selected
+            ):
+                continue
+            selected.append(signature)
+            kept += 1
             t = round(duration * i / count, 3)
             name = f"preview-{i:06}-{visuals.clock(t).replace(':', '-')}.jpg"
             tile.save(folder / name, quality=93)

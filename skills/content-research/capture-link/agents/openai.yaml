@@ -1,6 +1,6 @@
 interface:
   display_name: "Capture Link"
   short_description: "Capture YouTube and Instagram sources with API access"
-  default_prompt: "Use $capture-link with my configured platform APIs in --smart mode without opening a browser to save these links, review transcripts and samples, save cited visual notes and verify the batch."
+  default_prompt: "Use $capture-link with my configured platform APIs in --smart mode without opening a browser to save these links, review samples, verify cited timelines and report any missing evidence."
 policy:
   allow_implicit_invocation: true

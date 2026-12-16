@@ -2,6 +2,22 @@
 
 Use the installed `scripts/capture.py` from the calling directory. Pass the output folder itself to `--destination` on every invocation if overriding `Sources/`. Folders use a cleaned title followed by the exact platform ID. The JSON index contains relative file paths. Use the ID to find a source even if the title changes. A missing title and creator use the older ID-based format.
 
+## Local operations
+
+Use the same destination with each command. Running these operations on API-confirmed material makes no platform requests.
+
+| Option | Purpose |
+| --- | --- |
+| `--self-test` | Check the installed files and a synthetic record in a temporary folder. Test credentials separately. |
+| `--verify` | Check the indexed library, or only the supplied URLs. Read any pending reviews and coverage warnings. |
+| `--upgrade` | Rebuild older verified sources locally with timelines. Original source folders move to `.history/`. Skip current records. A normal smart rerun also upgrades reused sources. |
+| `--html` | Generate an offline search page. It updates with later library writes. Never auto-open it. |
+| `--no-ocr` | Skip local text recognition during smart capture or an upgrade. |
+
+The library displays Complete for reviewed still images with no recorded gaps. Sampled means previews or clips with speech and no additional recorded gaps. Limited, Cover only, Metadata only and Review pending explain what remains. The review column is separate. A verification pass confirms available evidence and does not promise all media was returned.
+
+A private lock prevents two local processes under the same account from writing to one library simultaneously. After a crash the lock releases. Resume the same batch to use its checkpoint. Check `Last-capture.md` for failed or paused links after a capture that created or reused a library. A storage estimate uses existing average sample size or 2 MiB per source as a starting allowance. Leave extra space for temporary video, large caption tracks and history.
+
 ## API capture
 
 - Every new capture requires a successful platform API lookup, including supplied files. A resumed batch verifies completed entries locally. Use `--instagram skip` for YouTube alone. Local verification and review of saved material do not make fresh requests.
@@ -16,11 +32,11 @@ Use the installed `scripts/capture.py` from the calling directory. Pass the outp
 | Source | Command options |
 | --- | --- |
 | One or more links | Give separate URL arguments or `--list links.txt`. Direct videos only. Strip tracking parameters. No playlist expansion. |
-| Local media or captions | Pair one source link with `--media "clip.mp4"` and/or `--transcript "captions.vtt"`. Repeat `--media` in posting order for a carousel. |
+| Local media or captions | Pair one source link with `--media "clip.mp4"` and/or `--transcript "captions.vtt"`. Repeat `--media` in posting order for a carousel. Confirm the source identity yourself. The skill checks counts and types where returned and cannot authenticate the contents of a supplied file. |
 | Local audio transcription | Add `--whisper small` for a cached model. Prefer original captions when usable. Supply media without `--transcript` to replace poor captions on an explicit refresh. |
 | YouTube | The required API key enables available statistics, description and links. With caption edit rights and configured OAuth, use `--captions` and optionally `--language en`. |
 | Instagram | The required connection reads the authorized account. For another eligible professional account use `--handle creatorname` without the @, or a direct link containing its username. |
-| Instagram media | Add `--instagram-media` only for permitted media. The script processes available official media links temporarily. Missing items keep their original positions. Private links, unreturned children and restricted media stay unresolved. |
+| Instagram media | Add `--instagram-media` only for permitted media. The script processes available official media links temporarily. Missing items keep their original positions. Rerunning a smart capture can recover missing items or replace covers when Meta returns the same ordered child IDs and usable media URLs. Private links, unreturned children and restricted media stay unresolved. |
 | Recheck | `--verify` checks identity, hashes, expected files and saved visual notes locally. If a review is pending, follow [visual review](visual-review.md) and use `--finish` for that source. Use the same destination and links, without any attachments. |
 | Replace | `--refresh` reruns one item from the specified inputs. Supply all necessary inputs again. The old generated folder moves to `.history/`. Check the replacement and remove expired data according to the setup guide. |
 

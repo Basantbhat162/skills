@@ -7,6 +7,7 @@ Use only the section that unlocks the user's requested result. Explain the benef
 Use Python 3.10 or newer and connect each platform you plan to capture. Use the full path to the installed script in place of `<capture.py>`. Keep the working directory set to the user's destination. On Windows the Python launcher can be `py -3`. On macOS and Linux it may be `python3`.
 
 ```text
+python -B "<capture.py>" --self-test
 python -B "<capture.py>" --status
 ```
 
@@ -19,6 +20,7 @@ Use a dedicated persistent Python environment outside the project. If an interpr
 | Need | Install |
 | --- | --- |
 | YouTube captions and storyboard samples where permitted | `python -m pip install yt-dlp Pillow` and ensure `yt-dlp` is on PATH |
+| Read visible text | Installed Tesseract language packs or the Windows built-in recognizer via Windows PowerShell. No automatic downloads. |
 | Image slides | `python -m pip install Pillow` |
 | Video sampling | `python -m pip install Pillow av` |
 | Local speech recognition | `python -m pip install faster-whisper` |
@@ -67,6 +69,10 @@ For an explicit connection request, give **one action per message**. Stop when t
 8. Test one supplied post in a fresh destination. Distinguish a successful connection from access to a specific Reel. An absent post or unavailable video on a working connection is a content gap. Do not repeat setup for it.
 
 The local search stops after 16 pages of 25 posts. Read the [local safety caps](options.md#usage-limits) before a large batch. [Meta rate limits](https://developers.facebook.com/docs/graph-api/overview/rate-limiting/) vary. No automatic token renewal. If an environment setting overrides a saved value, change it privately.
+
+## Processing location
+
+Camera frames, transcripts and OCR are sensitive even for public posts. The scripts use local engines for recognition and never open browser tabs. The invoking agent can be remote. For local-only work use a local vision agent or leave visual review pending. The library contains untrusted source data. Keep raw captions and images private. The script masks common credential parameters in generated summaries but cannot find every secret embedded in source material.
 
 ## Data lifecycle
 

@@ -9,6 +9,21 @@ from functools import lru_cache
 SHEET_SIZE = 12
 
 
+ACTION = re.compile(
+    r"\b(show|look|click|watch|demo|example|result|screen|before|after|step|compare|settings?|price|pricing|open|select|"
+    r"mira|haz clic|ejemplo|antes|después|clique|exemple|avant|après|beispiel|klicken|veja|exemplo|pilih)\b"
+    r"|देख|यहाँ|क्लिक|उदाहरण|पहले|बाद|点击|选择|画面|例如|結果|クリック|例えば|클릭|예시|اضغط|مثال|нажмите|пример",
+    re.I,
+)
+
+
+def moments(rows):
+    """Keep a language-independent path for speech onsets and long pauses."""
+    actions = [t for t, line in rows if ACTION.search(line)]
+    onsets = [t for i, (t, _) in enumerate(rows) if not i or t - rows[i - 1][0] > 4]
+    return sorted(set(actions + onsets[:: max(1, math.ceil(len(onsets) / 8))]))
+
+
 def clock(t):
     n = int(t)
     return f"{n // 3600:02}:{n // 60 % 60:02}:{n % 60:02}"
@@ -44,7 +59,15 @@ def parse(text):
         if current is not None:
             clean = html.unescape(re.sub("<[^>]+>", "", line)).strip()
             if clean and current >= past.get(clean, -1) + (0.02 if rolling else 0):
-                rows.append((current, clean))
+                if (
+                    rolling
+                    and rows
+                    and 0 < current - rows[-1][0] < 3
+                    and clean.startswith(rows[-1][1] + " ")
+                ):
+                    rows[-1] = (rows[-1][0], clean)
+                else:
+                    rows.append((current, clean))
             past[clean] = end
         else:
             timed = re.match(r"^\[?(\d+:\d+(?::\d+)?(?:[.,]\d+)?)\]?\s+(.+)", line)
@@ -72,25 +95,29 @@ def whisper(source, model, language=None):
     # Decode directly, including on recent PyAV releases. Bound memory on long recordings.
     requested = language
     records, language = [], None
-    engine = engine_for(model)
 
     options = {"vad_filter": True, "task": "transcribe"}
     if requested:
         options["language"] = requested.lower().split("-")[0]
-    elif "multilingual" in inspect.signature(engine.transcribe).parameters:
-        options["multilingual"] = True
 
     def transcribe(chunk, offset):
         nonlocal language
         segments, info = engine.transcribe(np.concatenate(chunk), **options)
         for segment in segments:
             if segment.text.strip():
-                language = language or info.language
+                language = ", ".join(
+                    dict.fromkeys(
+                        ([x for x in (language or "").split(", ") if x] + [info.language])
+                    )
+                )
                 records.append((offset + segment.start, segment.text.strip()))
 
     with av.open(str(source), options={"protocol_whitelist": "file,pipe"}) as container:
         if not container.streams.audio:
             return [], None
+        engine = engine_for(model)
+        if not requested and "multilingual" in inspect.signature(engine.transcribe).parameters:
+            options["multilingual"] = True
         resampler = av.AudioResampler(format="flt", layout="mono", rate=16000)
         chunk, samples, offset = [], 0, 0.0
         for frame in container.decode(audio=0):
@@ -156,13 +183,7 @@ def sample(source, folder, rows, focus, index, chapters=""):
         # A broad independent pass catches changes without spoken cues. Cap the number of seeks.
         count = min(180, max(4, math.ceil(duration / (1 if duration <= 90 else 8))))
         grid = [i * duration / count for i in range(count)] + [max(0, duration - 0.5)]
-        cue = re.compile(
-            r"\b(show|look|screen|click|watch|see|demo|result|compare|settings?|price|pricing|before|after|step|example|open|select)\b|देख|यहाँ|क्लिक",
-            re.I,
-        )
-        hints = [t for t, line in rows if cue.search(line)]
-        if not hints:
-            hints = [t for i, (t, _) in enumerate(rows) if not i or t - rows[i - 1][0] > 4]
+        hints = moments(rows)
         hints += [seconds(t) for t in re.findall(r"(?m)^\s*(\d+:\d+(?::\d+)?)\b", chapters)]
         hints = sorted(set(t for t in hints if t < duration))
         hints = hints[:: max(1, math.ceil(len(hints) / 32))]
@@ -170,7 +191,9 @@ def sample(source, folder, rows, focus, index, chapters=""):
         if any(t >= duration for t in focus):
             raise ValueError("Focus timestamp is outside the video.")
         precise = {max(0, min(duration - 0.1, t + d)) for t in focus for d in (-1, 0, 1)}
-        times = sorted(set(grid + hints) | precise)
+        before = {t - 1.5 for t in hints if t > 1.5}
+        after = {t + 1.5 for t in hints if t + 1.5 < duration}
+        times = sorted(set(grid + hints) | precise | before | after)
         candidates, seen, previous, skipped = [], set(), None, 0
         base = float(stream.time_base)
 
@@ -206,13 +229,19 @@ def sample(source, folder, rows, focus, index, chapters=""):
                 if t in precise
                 else "speech/chapters"
                 if t in hints
+                else "after"
+                if t in after
+                else "before"
+                if t in before
                 else "overview"
                 if t in anchors
                 else "change"
             )
             priority = {
                 "focus": 1000,
-                "speech/chapters": 40,
+                "speech/chapters": 60,
+                "before": 34,
+                "after": 45,
                 "overview": 35,
                 "change": 0,
             }[tag]
@@ -220,11 +249,14 @@ def sample(source, folder, rows, focus, index, chapters=""):
                 continue
             candidates.append((priority + change, actual, tag, small))
         budget = min(72, max(10, math.ceil(math.sqrt(duration) * 1.6))) + len(precise)
+        # Leave more room for changing screens and densely demonstrated steps.
+        changes = sum(score > 65 and tag != "focus" for score, _, tag, _ in candidates)
+        budget = min(84 + len(precise), budget + min(12, changes // 3))
         chosen = []
         for _, t, tag, im in sorted(candidates, key=lambda x: -x[0]):
             if t in seen:
                 continue
-            if tag not in ("focus", "speech/chapters") and any(
+            if tag != "focus" and any(
                 sum(ImageStat.Stat(ImageChops.difference(im, old)).mean) / 3 < 2
                 for _, _, old in chosen
             ):

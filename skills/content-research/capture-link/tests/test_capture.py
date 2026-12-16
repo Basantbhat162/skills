@@ -12,6 +12,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import capture
+import catalog
+import evidence
 import previews
 import providers
 import quota
@@ -643,6 +645,17 @@ class Library(unittest.TestCase):
     def test_slides_and_review(self):
         from PIL import Image
 
+        self.fetch.side_effect = lambda *args, **kwargs: {
+            "media": {
+                "data": [
+                    {
+                        "permalink": IG,
+                        "media_type": "CAROUSEL_ALBUM",
+                        "children": {"data": [{"media_type": "IMAGE"}] * 3},
+                    }
+                ]
+            }
+        }
         args = [IG]
         for i, c in enumerate(("red", "green", "blue")):
             path = self.root / f"{i}.png"
@@ -745,6 +758,215 @@ class Library(unittest.TestCase):
         samples = capture.read(self.folder() / "sampling.json")["media"][0]["frames"]
         self.assertTrue(any(4 <= s["time"] < 5 for s in samples))
         self.assertLess(len(samples), 10)
+
+    def test_offline_install_and_locked_library(self):
+        self.run_capture("--self-test", exit=0)
+        with catalog.writer(self.library):
+            with self.assertRaisesRegex(ValueError, "busy"):
+                self.run_capture(IG)
+        self.fetch.assert_not_called()
+        self.credential.assert_not_called()
+        self.run_capture(IG)
+        self.assertIn("Metadata only", (self.library / "Library.md").read_text("utf8"))
+
+    def test_library_html_escapes_and_never_opens(self):
+        self.title = "</td><script>alert(1)</script> \u2014 \u0939\u093f\u0928\u094d\u0926\u0940"
+        self.run_capture(YT)
+        self.assertFalse((self.library / "Library.html").exists())
+        self.fetch.reset_mock()
+        self.run_capture("--html", exit=0)
+        page = (self.library / "Library.html").read_text("utf8")
+        self.assertNotIn("<script>alert", page)
+        self.assertIn("\u0939\u093f\u0928\u094d\u0926\u0940", page)
+        self.assertIn("timeline.md", page)
+        self.assertIn("default-src 'none'", page)
+        self.run_capture("--verify", exit=0)
+        self.fetch.assert_not_called()
+        (self.folder() / "timeline.md").write_text("edited")
+        self.run_capture("--verify", exit=1)
+
+    def test_legacy_upgrade_without_network(self):
+        self.run_capture(YT)
+        f = self.folder()
+        data = capture.read(f / "metadata.json")
+        del data["schema_version"]
+        (f / "timeline.md").unlink()
+        capture.write(f / "metadata.json", data)
+        capture.write(f / "verification.json", {"format": 1, "files": capture.hashes(f)})
+        self.fetch.reset_mock()
+        self.run_capture("--upgrade")
+        self.assertTrue((f / "timeline.md").is_file())
+        self.assertIn("already current", self.run_capture("--upgrade"))
+        self.run_capture("--verify", exit=0)
+        self.fetch.assert_not_called()
+
+    def test_multilingual_cues_and_timelines(self):
+        self.assertEqual(
+            visuals.moments(
+                [
+                    (0, "Intro"),
+                    (2, "\u70b9\u51fb"),
+                    (3, "\u0926\u0947\u0916"),
+                    (4, "\u0645\u062b\u0627\u0644"),
+                ]
+            ),
+            [0, 2, 3, 4],
+        )
+        vtt = "00:00.000 --> 00:01.000 position:0%\nHello\n\n00:01.000 --> 00:02.000\nHello \u0926\u0941\u0928\u093f\u092f\u093e"
+        self.assertEqual(visuals.parse(vtt), [(0, "Hello \u0926\u0941\u0928\u093f\u092f\u093e")])
+        item = {
+            "title": "Test",
+            "id": "123",
+            "url": IG,
+            "notes": [],
+            "transcript_source": "local Whisper",
+            "coverage": "Limited",
+        }
+        capture.write(
+            self.root / "transcript.md",
+            "# Media 1 \u00b7 en\n\n[00:00:00] You\n\n# Media 2 \u00b7 ja\n\n[00:00:00] \u3053\u3093\u306b\u3061\u306f\u4e16\u754c\n[00:01:23] Last line",
+        )
+        media = {
+            "media": [
+                {
+                    "type": "video",
+                    "index": i,
+                    "seconds": 100,
+                    "files": [f"{i}.jpg"],
+                    "frames": [{"time": 1, "file": f"{i}.jpg"}],
+                }
+                for i in [1, 2]
+            ]
+        }
+        item["speech_check"], audio = evidence.assess(self.root, item, media)
+        self.assertEqual([1], item["speech_check"]["unverified"])
+        self.assertEqual(1, len(item["speech_check"]["gaps"]))
+        timeline = evidence.timeline(self.root, item, media, [], audio)
+        first, second = timeline.split("## Media 2")
+        self.assertNotIn(" You", first)
+        self.assertNotIn("\u3053\u3093\u306b\u3061\u306f", first)
+        self.assertIn("\u3053\u3093\u306b\u3061\u306f", second)
+        self.assertNotIn("Last line", second)
+        media["media"][1]["frames"][0]["time"] = 105
+        with self.assertRaisesRegex(ValueError, "outside"):
+            evidence.assess(self.root, item, media)
+
+    def test_safe_failure_list_and_storage(self):
+        output = self.run_capture("--estimate", YT, YT, exit=0)
+        self.assertIn("storage for 1", output)
+        self.run_capture(YT, "https://example.invalid/?token=SECRET", exit=1)
+        batch = (self.library / "Last-capture.md").read_text("utf8")
+        self.assertIn("invalid link", batch)
+        self.assertNotIn("SECRET", batch)
+        self.assertNotIn(
+            "SECRET", evidence.clean("https://example.invalid/?access_token=SECRET&x=2")
+        )
+
+    @unittest.skipUnless(PIL, "needs Pillow")
+    def test_carousel_repairs_only_missing_ids(self):
+        from PIL import Image
+
+        def source(*args):
+            return {"format": "CAROUSEL_ALBUM", "provider": "Instagram Graph API"}, parts
+
+        parts = [
+            {"id": "10", "media_type": "IMAGE", "media_url": "one"},
+            {"id": "20", "media_type": "IMAGE"},
+        ]
+
+        def image(part, folder, index):
+            if not part.get("media_url"):
+                raise ValueError("Missing")
+            path = folder / f"{index}.jpg"
+            Image.new("RGB", (120, 180), "blue").save(path)
+            return path
+
+        notes = self.root / "notes.json"
+        capture.write(notes, [{"file": "slide-001.jpg", "observed": "Blue square."}])
+        with (
+            patch.object(providers, "instagram", side_effect=source),
+            patch.object(providers, "media_file", side_effect=image) as fetch,
+        ):
+            self.run_capture(IG, "--smart", "--no-ocr", exit=5)
+            self.run_capture(IG, "--finish", notes)
+            old = (self.folder() / "visuals/slide-001.jpg").read_bytes()
+            fetch.reset_mock()
+            parts[1]["media_url"] = "two"
+            parts[1]["id"] = "21"
+            self.run_capture(IG, "--smart", "--no-ocr")
+            fetch.assert_not_called()
+            parts[1]["id"] = "20"
+            self.assertIn("recovered carousel", self.run_capture(IG, "--smart", "--no-ocr", exit=5))
+            self.assertEqual(fetch.call_count, 1)
+            self.assertEqual(fetch.call_args.args[2], 2)
+            self.assertEqual(old, (self.folder() / "visuals/slide-001.jpg").read_bytes())
+            self.assertEqual(capture.read(notes), capture.read(self.folder() / "observations.json"))
+            self.run_capture(IG, "--verify", exit=5)
+
+    @unittest.skipUnless(PIL, "needs Pillow")
+    def test_local_ocr_is_bounded_and_optional(self):
+        from subprocess import CompletedProcess
+
+        from PIL import Image
+
+        folder = self.root / "visuals"
+        folder.mkdir()
+        files = [f"{n}.jpg" for n in range(9)]
+        for f in files:
+            Image.new("RGB", (80, 80), "red").save(folder / f)
+        sampling = {"media": [{"type": "image", "files": files}]}
+        with (
+            patch.object(evidence.shutil, "which", return_value="tesseract"),
+            patch.object(evidence.subprocess, "run") as run,
+        ):
+            run.side_effect = [CompletedProcess([], 0, b"eng\nhin\n")] + [
+                CompletedProcess([], 0, b"Demo text")
+            ] * 6
+            self.assertEqual(
+                evidence.screen_check(self.root, sampling, "hi", False)["ocr"], "disabled"
+            )
+            run.assert_not_called()
+            results = evidence.screen_check(self.root, sampling, "hi")
+            self.assertEqual(results["ocr"], "hin+eng")
+            self.assertEqual(7, run.call_count)
+            self.assertEqual(6, sum(bool(r.get("text")) for r in results["samples"].values()))
+            self.assertTrue(all("warning" in r for r in results["samples"].values()))
+
+    def test_paragraphs_preserve_language_and_timing(self):
+        f = self.root / "cues.vtt"
+        f.write_text(
+            "[00:01] Hello\n[00:02] \u0935\u093f\u0936\u094d\u0935\n[01:30] Another cue",
+            encoding="utf8",
+        )
+        self.run_capture(YT, "--transcript", f)
+        text = (self.folder() / "reading.md").read_text("utf8")
+        self.assertIn("Hello \u0935\u093f\u0936\u094d\u0935\n\n[00:01:30]", text)
+        self.assertEqual(f.read_bytes(), (self.folder() / "original-captions.txt").read_bytes())
+        self.assertIn("long intervals", (self.folder() / "timeline.md").read_text("utf8"))
+        self.run_capture("--verify", exit=0)
+
+    def test_redact_auth_values(self):
+        for example in [
+            "Bearer SECRET",
+            "YOUTUBE_API_KEY=SECRET",
+            "instagram_access_token: SECRET",
+            "?sig=SECRET",
+        ]:
+            self.assertNotIn("SECRET", evidence.clean(example))
+
+    def test_upgrade_while_reusing_old_record(self):
+        path = self.root / "input.txt"
+        path.write_text("A creator caption")
+        self.run_capture(YT, "--transcript", path)
+        folder = self.folder()
+        item = capture.read(folder / "metadata.json")
+        del item["schema_version"]
+        (folder / "timeline.md").unlink()
+        capture.write(folder / "metadata.json", item)
+        capture.write(folder / "verification.json", {"format": 1, "files": capture.hashes(folder)})
+        self.assertIn("reused", self.run_capture(YT, "--smart"))
+        self.assertTrue((folder / "timeline.md").is_file())
+        self.run_capture("--verify", exit=0)
 
 
 if __name__ == "__main__":
